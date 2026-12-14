@@ -1,0 +1,74 @@
+{
+  "name": "mongoose-paginate-plugin",
+  "version": "0.1.0",
+  "description": "Modern Mongoose pagination plugin with native TypeScript types for Mongoose 8 and 9",
+  "keywords": [
+    "mongoose",
+    "paginate",
+    "pagination",
+    "mongodb",
+    "plugin",
+    "typescript",
+    "mongoose-paginate"
+  ],
+  "homepage": "https://github.com/brandnewteam/mongoose-paginate-plugin#readme",
+  "bugs": {
+    "url": "https://github.com/brandnewteam/mongoose-paginate-plugin/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/brandnewteam/mongoose-paginate-plugin.git"
+  },
+  "license": "MIT",
+  "author": "3D Print <automation@3dprint.sm>",
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "main": "./dist/cjs/index.cjs",
+  "types": "./dist/cjs/index.d.cts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/esm/index.d.ts",
+        "default": "./dist/esm/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/index.d.cts",
+        "default": "./dist/cjs/index.cjs"
+      }
+    }
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
+    "build": "npm run clean && tsc -p tsconfig.esm.json && tsc -p tsconfig.cjs.json && node scripts/finalize-build.mjs",
+    "check:exports": "publint --strict && attw --pack",
+    "typecheck": "tsc --noEmit",
+    "typecheck:types": "tsc -p test/types/tsconfig.json --noEmit && tsc -p test/types/checkjs/jsconfig.json --noEmit && tsc -p test/types/checkjs-nodenext/jsconfig.json --noEmit",
+    "typecheck:mongoose9": "tsc -p test/types/mongoose9/tsconfig.json --noEmit",
+    "typecheck:mongoose8": "tsc -p test/types/mongoose8/tsconfig.json --noEmit && tsc -p test/types/mongoose8-checkjs/jsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:unit": "vitest run test/unit",
+    "test:integration": "vitest run test/integration",
+    "prepublishOnly": "npm run build && npm run check:exports && npm run typecheck && npm run typecheck:types && npm run test:unit"
+  },
+  "peerDependencies": {
+    "mongoose": "^8.0.0 || ^9.0.0"
+  },
+  "devDependencies": {
+    "@arethetypeswrong/cli": "^0.18.6",
+    "@types/node": "^24.0.0",
+    "mongoose": "^9.13.5",
+    "mongoose-lean-virtuals": "^2.1.0",
+    "mongoose-v8": "npm:mongoose@^8.24.14",
+    "publint": "^0.3.25",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}
