@@ -40,6 +40,7 @@ const ESTIMATED_COUNT_OPTION_KEYS = new Set([
   'maxTimeMS',
   'comment',
   'readPreference',
+  'session',
 ]);
 
 function pickCountOptions(
@@ -73,7 +74,8 @@ function pickEstimatedCountOptions(
   let hasAny = false;
 
   for (const [key, value] of Object.entries(executionOptions)) {
-    if (ESTIMATED_COUNT_OPTION_KEYS.has(key) && value !== undefined) {
+    // Mongoose checks for an own session key, even when its value is null or undefined.
+    if (ESTIMATED_COUNT_OPTION_KEYS.has(key)) {
       estOptions[key] = value;
       hasAny = true;
     }

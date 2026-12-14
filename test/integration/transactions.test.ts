@@ -154,6 +154,14 @@ describe('integration: transactions and transactionAsyncLocalStorage', () => {
         );
         expect(outsideTx.totalDocs).toBe(1);
         expect(outsideTx.docs.map((d) => d.code)).toEqual(['B1']);
+
+        // An estimated count cannot run in the ambient transaction. Its collection
+        // metadata may include uncommitted writes, so only check the returned rows.
+        const estimated = await AlsAccount.paginate(
+          {},
+          { useEstimatedCount: true, options: { session: null } },
+        );
+        expect(estimated.docs.map((d) => d.code)).toEqual(['B1']);
       });
 
       const afterTx = await AlsAccount.paginate({}, { sort: { code: 1 } });

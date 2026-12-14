@@ -188,6 +188,19 @@ describe('session resolution and transaction serialization', () => {
     expect(fakeModel.estimatedDocumentCount).toHaveBeenCalledTimes(1);
   });
 
+  it('forwards explicit sessions and opt-outs to estimated counts', async () => {
+    const estimatedDocumentCount = vi.fn(() => createFakeQuery(async () => 1));
+    const model = { estimatedDocumentCount } as unknown as Model<any>;
+    const inactiveSession = { inTransaction: () => false } as unknown as ClientSession;
+
+    for (const session of [null, undefined, inactiveSession]) {
+      await executePaginate(model, {}, [
+        { useEstimatedCount: true, limit: 0, options: { session, maxTimeMS: 1000, skip: 5 } },
+      ]);
+      expect(estimatedDocumentCount.mock.lastCall).toStrictEqual([{ session, maxTimeMS: 1000 }]);
+    }
+  });
+
   it('skips find when limit is 0 and skips countDocuments when pagination is false', async () => {
     const findSpy = vi.fn(() => createFakeQuery(async () => [{ _id: '1' }, { _id: '2' }]));
     const countSpy = vi.fn(() => createFakeQuery(async () => 99));
