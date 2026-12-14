@@ -14,6 +14,7 @@ function createDeferred<T>() {
 
 function createFakeQuery<T>(executor: () => Promise<T>) {
   const query = {
+    op: 'find',
     setOptions: vi.fn().mockReturnThis(),
     select: vi.fn().mockReturnThis(),
     sort: vi.fn().mockReturnThis(),
@@ -232,5 +233,67 @@ describe('session resolution and transaction serialization', () => {
     await expect(
       executePaginate(fakeModel, {}, [{ customFind: 'nonExistentMethod' }]),
     ).rejects.toThrow(TypeError);
+  });
+
+  it('rejects a customFind that does not return a find query without executing it', async () => {
+    const deleteQuery = { ...createFakeQuery(async () => ({ deletedCount: 3 })), op: 'deleteMany' };
+    const fakeModel = {
+      modelName: 'Item',
+      countDocuments: vi.fn(() => createFakeQuery(async () => 0)),
+      deleteMany: vi.fn(() => deleteQuery),
+      notAQuery: vi.fn(() => undefined),
+    } as unknown as Model<any>;
+
+    for (const options of [{}, { pagination: false }]) {
+      await expect(
+        executePaginate(fakeModel, {}, [{ ...options, customFind: 'deleteMany' }]),
+      ).rejects.toThrow(/must return a find query/);
+    }
+    expect(deleteQuery.exec).not.toHaveBeenCalled();
+
+    await expect(
+      executePaginate(fakeModel, {}, [{ customFind: 'notAQuery' }]),
+    ).rejects.toThrow(TypeError);
+  });
+
+  it('passes the paginated filter to useCustomCountFn', async () => {
+    const fakeModel = {
+      modelName: 'Item',
+      find: vi.fn(() => createFakeQuery(async () => [{ _id: '1' }])),
+    } as unknown as Model<any>;
+    const filter = { status: 'open' };
+    const useCustomCountFn = vi.fn(async () => 7);
+
+    const res = await executePaginate(fakeModel, filter, [{ useCustomCountFn }]);
+    expect(useCustomCountFn).toHaveBeenCalledExactlyOnceWith(filter);
+    expect(res.totalDocs).toBe(7);
+
+    useCustomCountFn.mockClear();
+    await executePaginate(fakeModel, undefined, [{ useCustomCountFn }]);
+    expect(useCustomCountFn).toHaveBeenCalledExactlyOnceWith({});
+  });
+
+  it('counts the returned documents when pagination is false, whatever the count option', async () => {
+    const estimatedSpy = vi.fn(() => createFakeQuery(async () => 500));
+    const countSpy = vi.fn(() => createFakeQuery(async () => 500));
+    const useCustomCountFn = vi.fn(async () => 500);
+    const fakeModel = {
+      modelName: 'Item',
+      estimatedDocumentCount: estimatedSpy,
+      countDocuments: countSpy,
+      find: vi.fn(() => createFakeQuery(async () => [{ _id: '1' }, { _id: '2' }])),
+    } as unknown as Model<any>;
+
+    for (const options of [{ useEstimatedCount: true }, { useCustomCountFn }]) {
+      const res = await executePaginate(fakeModel, { status: 'open' }, [
+        { ...options, pagination: false },
+      ]);
+      expect(res.docs).toHaveLength(2);
+      expect(res.totalDocs).toBe(2);
+      expect(res.limit).toBe(2);
+    }
+    expect(estimatedSpy).not.toHaveBeenCalled();
+    expect(countSpy).not.toHaveBeenCalled();
+    expect(useCustomCountFn).not.toHaveBeenCalled();
   });
 });

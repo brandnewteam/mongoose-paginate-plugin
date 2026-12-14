@@ -103,7 +103,11 @@ export interface PaginateOptions<T = any> {
   read?: ReadOptions | PaginateReadPreference;
   options?: PaginateQueryExecutionOptions;
   useEstimatedCount?: boolean;
-  useCustomCountFn?: () => number | Promise<number>;
+  /**
+   * Replaces the built-in count. Receives the filter being paginated.
+   * Not called when `pagination` is `false`, where the total is the number of returned documents.
+   */
+  useCustomCountFn?: (query: PaginateFilter<T>) => number | Promise<number>;
   customFind?: string;
 }
 

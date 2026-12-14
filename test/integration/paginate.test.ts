@@ -386,6 +386,55 @@ describe('integration: Model.paginate and Query.prototype.paginate against Mongo
     expect(customFind.docs.every((d) => d.published)).toBe(true);
   });
 
+  it('reports the returned documents as the total when pagination is false', async () => {
+    const filter = { category: 'science' };
+
+    const estimated = await Book.paginate(filter, { pagination: false, useEstimatedCount: true });
+    expect(estimated.docs).toHaveLength(10);
+    expect(estimated.totalDocs).toBe(10);
+    expect(estimated.limit).toBe(10);
+
+    const customCount = await Book.paginate(filter, {
+      pagination: false,
+      useCustomCountFn: () => 999,
+    });
+    expect(customCount.docs).toHaveLength(10);
+    expect(customCount.totalDocs).toBe(10);
+
+    paginate.options = { useEstimatedCount: true };
+    const chained = await Book.find(filter).paginate({ pagination: false });
+    expect(chained.docs).toHaveLength(10);
+    expect(chained.totalDocs).toBe(10);
+  });
+
+  it('passes the filter to useCustomCountFn from Model.paginate and chained queries', async () => {
+    const seen: unknown[] = [];
+    const useCustomCountFn = (query: Record<string, unknown>) => {
+      seen.push(query);
+      return Book.countDocuments(query);
+    };
+
+    const fromStatic = await Book.paginate({ category: 'tech' }, { limit: 5, useCustomCountFn });
+    expect(fromStatic.totalDocs).toBe(15);
+
+    const fromChain = await Book.find({ category: 'science' }).paginate({ limit: 5, useCustomCountFn });
+    expect(fromChain.totalDocs).toBe(10);
+
+    expect(seen).toEqual([{ category: 'tech' }, { category: 'science' }]);
+  });
+
+  it('refuses a customFind that is not a find query and leaves the data untouched', async () => {
+    const filter = { category: 'science' };
+    for (const options of [{}, { pagination: false }]) {
+      await expect(
+        Book.paginate(filter, { ...options, customFind: 'deleteMany' }),
+      ).rejects.toThrow(/must return a find query/);
+    }
+    await expect(Book.paginate(filter, { customFind: 'findOne' })).rejects.toThrow(TypeError);
+
+    expect(await Book.countDocuments(filter)).toBe(10);
+  });
+
   it('supports customLabels, label omission, meta nesting, and global paginate.options', async () => {
     paginate.options = {
       limit: 4,

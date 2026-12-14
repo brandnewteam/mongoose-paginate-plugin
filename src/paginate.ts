@@ -270,7 +270,7 @@ export async function executePaginate<T = any>(
 
   const runCount = async (): Promise<number> => {
     if (normalized.useCustomCountFn) {
-      return Number(await normalized.useCustomCountFn());
+      return Number(await normalized.useCustomCountFn(filter));
     }
 
     if (normalized.useEstimatedCount && !inTransaction) {
@@ -309,6 +309,14 @@ export async function executePaginate<T = any>(
       normalized.projection !== undefined
         ? (findFn as (...args: any[]) => Query<any, any>).call(model, filter, normalized.projection)
         : (findFn as (...args: any[]) => Query<any, any>).call(model, filter);
+
+    // Queries run lazily, so rejecting here keeps a write static such as deleteMany from executing.
+    const op = (findQuery as { op?: unknown } | null | undefined)?.op;
+    if (op !== 'find') {
+      throw new TypeError(
+        `Custom find method "${normalized.customFind}" on model "${model.modelName}" must return a find query`,
+      );
+    }
 
     if (normalized.options) {
       findQuery.setOptions(normalized.options);
@@ -360,15 +368,12 @@ export async function executePaginate<T = any>(
   let totalDocs: number;
   let docs: T[];
 
-  const skipSeparateCount =
-    !normalized.pagination &&
-    !normalized.useCustomCountFn &&
-    !(normalized.useEstimatedCount && !inTransaction);
-
-  if (skipSeparateCount) {
+  if (!normalized.pagination) {
+    // Every matching document is returned, so the page itself is the exact total.
+    // A custom or estimated count could disagree with the documents in the result.
     docs = await runFind();
     totalDocs = docs.length;
-  } else if (normalized.pagination && normalized.limit === 0) {
+  } else if (normalized.limit === 0) {
     totalDocs = await runCount();
     docs = [];
   } else if (inTransaction) {

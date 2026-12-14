@@ -116,6 +116,18 @@ async function verifyTypeInference() {
   const _customCount: number = typedCustom.paginator.count;
   void _customCount;
 
+  // 4b. useCustomCountFn receives the typed filter; a function without parameters still fits
+  await Order.paginate(filter, {
+    useCustomCountFn: (query) => {
+      const typedQuery: PaginateFilter<IOrder> = query;
+      return Order.countDocuments(typedQuery);
+    },
+  });
+  await Order.paginate(filter, { useCustomCountFn: async () => 1 });
+  await Order.find(filter).paginate({ useCustomCountFn: (query) => Order.countDocuments(query) });
+  // @ts-expect-error the count function must return a number
+  await Order.paginate(filter, { limit: 5, useCustomCountFn: () => 'many' });
+
   // 5. Chainable query helper (`schema.query.paginate`)
   const queryPaged = await Order.find({ status: 'open' })
     .sort({ total: -1 })

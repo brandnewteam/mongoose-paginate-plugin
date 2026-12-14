@@ -50,7 +50,7 @@ export interface NormalizedPaginateOptions {
   read?: ReadOptions;
   options?: PaginateQueryExecutionOptions;
   useEstimatedCount: boolean;
-  useCustomCountFn?: () => number | Promise<number>;
+  useCustomCountFn?: (query: Record<string, unknown>) => number | Promise<number>;
   customFind: string;
 }
 
