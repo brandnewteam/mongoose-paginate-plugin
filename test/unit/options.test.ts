@@ -38,7 +38,7 @@ describe('options parsing and normalization', () => {
     const normalized = normalizeOptions([]);
 
     expect(normalized).toEqual({
-      lean: false,
+      lean: undefined,
       leanWithId: true,
       leanWithVirtuals: false,
       pagination: true,

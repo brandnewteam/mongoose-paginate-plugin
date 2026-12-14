@@ -57,7 +57,7 @@ function extractOptionsFromQuery(
   }
 
   const mongooseOpts = query.mongooseOptions();
-  if (mongooseOpts.lean !== undefined && mongooseOpts.lean !== false) {
+  if (mongooseOpts.lean !== undefined) {
     derived.lean = mongooseOpts.lean;
   }
   if (mongooseOpts.populate && typeof mongooseOpts.populate === 'object') {

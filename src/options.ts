@@ -36,7 +36,7 @@ export interface NormalizedPaginateOptions {
   collation?: PaginateCollationOptions;
   sort?: PaginateSort;
   populate?: PaginatePopulate;
-  lean: PaginateLeanOptions;
+  lean?: PaginateLeanOptions;
   leanWithId: boolean;
   leanWithVirtuals: boolean;
   pagination: boolean;
@@ -162,7 +162,6 @@ export function normalizeOptions(
   const offset = hasOffset ? parseNonNegativeInt(merged.offset, 0) : 0;
   const skip = hasOffset ? offset : (page - 1) * limit;
 
-  const lean: PaginateLeanOptions = merged.lean ?? false;
   const leanWithId = merged.leanWithId ?? true;
   const leanWithVirtuals = merged.leanWithVirtuals ?? false;
   const useEstimatedCount = merged.useEstimatedCount === true;
@@ -172,7 +171,8 @@ export function normalizeOptions(
       : 'find';
 
   const normalized: NormalizedPaginateOptions = {
-    lean,
+    // An omitted option leaves Mongoose's schema default intact. Explicit false overrides it.
+    lean: merged.lean,
     leanWithId,
     leanWithVirtuals,
     pagination,

@@ -339,7 +339,7 @@ export async function executePaginate<T = any>(
         findQuery.populate(normalized.populate);
       }
     }
-    if (normalized.lean) {
+    if (normalized.lean !== undefined) {
       findQuery.lean(buildLeanOption(normalized));
     }
 

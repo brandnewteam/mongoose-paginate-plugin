@@ -280,6 +280,31 @@ describe('integration: Model.paginate and Query.prototype.paginate against Mongo
     expect((leanVirtuals.docs[0] as unknown as IBookVirtuals).summary).toBe('book 01 (110p)');
   });
 
+  it('lets chained lean(false) override plugin defaults and respects per-call overrides', async () => {
+    paginate.options = { lean: true };
+    const defaultPage = await Book.find().paginate();
+    expect(defaultPage.docs[0]).not.toBeInstanceOf(mongoose.Document);
+
+    const hydrated = await Book.find().lean(false).paginate();
+    expect(hydrated.docs[0]).toBeInstanceOf(mongoose.Document);
+
+    const perCall = await Book.find().lean(false).paginate({ lean: true });
+    expect(perCall.docs[0]).not.toBeInstanceOf(mongoose.Document);
+  });
+
+  it('applies explicit lean(false) to a rebuilt query with native schema lean enabled', async () => {
+    type ItemDoc = { code: string };
+    const schema = new Schema<ItemDoc>({ code: String }, { lean: true });
+    schema.plugin(paginate);
+    const Item = connection.model<ItemDoc, PaginateModel<ItemDoc>>('LeanItem', schema);
+    await Item.create({ code: 'A' });
+
+    const defaultPage = await Item.paginate();
+    expect(defaultPage.docs[0]).not.toBeInstanceOf(mongoose.Document);
+    const hydrated = await Item.find().lean(false).paginate();
+    expect(hydrated.docs[0]).toBeInstanceOf(mongoose.Document);
+  });
+
   it('supports useEstimatedCount, useCustomCountFn, and customFind', async () => {
     const estimated = await Book.paginate({}, { limit: 5, useEstimatedCount: true });
     expect(estimated.totalDocs).toBe(25);
