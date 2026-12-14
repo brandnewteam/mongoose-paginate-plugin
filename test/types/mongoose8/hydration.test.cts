@@ -13,7 +13,13 @@ declare const ProductModel: paginate.PaginateModel<
 
 async function verifyCommonJsHydration() {
   const { docs } = await ProductModel.paginate();
-  for (const doc of docs) {
+  const typedDocs: paginate.PaginateHydratedDocument<
+    Product,
+    {},
+    { format(): string },
+    { label: string }
+  >[] = docs;
+  for (const doc of typedDocs) {
     const label: string = doc.label;
     const formatted: string = doc.format();
     await doc.save();

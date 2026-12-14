@@ -9,6 +9,7 @@ export type {
   LeanPaginateDocument,
   PaginateCollationOptions,
   PaginateFilter,
+  PaginateHydratedDocument,
   PaginateLeanOptions,
   PaginateModel,
   PaginateOptions,

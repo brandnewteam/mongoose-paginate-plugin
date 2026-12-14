@@ -16,6 +16,12 @@ namespace paginate {
   export type LeanPaginateDocument<T> = Types.LeanPaginateDocument<T>;
   export type PaginateCollationOptions = Types.PaginateCollationOptions;
   export type PaginateFilter<T = any> = Types.PaginateFilter<T>;
+  export type PaginateHydratedDocument<
+    TRawDocType = any,
+    TQueryHelpers = {},
+    TInstanceMethods = {},
+    TVirtuals = {},
+  > = Types.PaginateHydratedDocument<TRawDocType, TQueryHelpers, TInstanceMethods, TVirtuals>;
   export type PaginateLeanOptions = Types.PaginateLeanOptions;
   export type PaginateModel<
     TRawDocType = any,

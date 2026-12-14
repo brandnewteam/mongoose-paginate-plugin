@@ -4,6 +4,7 @@ import paginate, {
   type CustomLabels,
   type LeanPaginateDocument,
   type PaginateFilter,
+  type PaginateHydratedDocument,
   type PaginateModel,
   type PaginateOptions,
   type PaginateQueryHelpers,
@@ -59,8 +60,11 @@ void PlainOrder.paginate;
 async function verifyTypeInference() {
   // 1. Default hydrated result (0 arguments)
   const emptyCall = await Order.paginate();
-  const hydratedDoc: HydratedDocument<IOrder, IOrderMethods, PaginateQueryHelpers<IOrder>> | undefined =
+  const hydratedDoc: PaginateHydratedDocument<IOrder, {}, IOrderMethods> | undefined =
     emptyCall.docs[0];
+  const _compatHydrated: HydratedDocument<IOrder, IOrderMethods, PaginateQueryHelpers<IOrder>> | undefined =
+    hydratedDoc;
+  void _compatHydrated;
   const _code: string | undefined = hydratedDoc?.code;
   const _formatted: string | undefined = hydratedDoc?.formattedTotal();
   const _totalDocs: number = emptyCall.totalDocs;
