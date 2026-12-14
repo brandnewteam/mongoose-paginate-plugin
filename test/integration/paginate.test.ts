@@ -307,7 +307,7 @@ describe('integration: Model.paginate and Query.prototype.paginate against Mongo
     expect(perCall.docs[0]).not.toBeInstanceOf(mongoose.Document);
   });
 
-  it('applies explicit lean(false) to a rebuilt query with native schema lean enabled', async () => {
+  it('aligns native schema lean across Model.paginate and chained queries', async () => {
     type ItemDoc = { code: string };
     const schema = new Schema<ItemDoc>({ code: String }, { lean: true });
     schema.plugin(paginate);
@@ -315,9 +315,23 @@ describe('integration: Model.paginate and Query.prototype.paginate against Mongo
     await Item.create({ code: 'A' });
 
     const defaultPage = await Item.paginate();
+    const defaultChained = await Item.find().paginate();
     expect(defaultPage.docs[0]).not.toBeInstanceOf(mongoose.Document);
+    expect(defaultChained.docs[0]).not.toBeInstanceOf(mongoose.Document);
+    expect((defaultPage.docs[0] as any).id).toBe(String(defaultPage.docs[0]?._id));
+    expect((defaultChained.docs[0] as any).id).toBe(String(defaultChained.docs[0]?._id));
+
+    const noId = await Item.paginate({}, { leanWithId: false });
+    expect((noId.docs[0] as any).id).toBeUndefined();
+
     const hydrated = await Item.find().lean(false).paginate();
     expect(hydrated.docs[0]).toBeInstanceOf(mongoose.Document);
+
+    paginate.options = { lean: false };
+    const globalHydrated = await Item.paginate();
+    const globalChainedHydrated = await Item.find().paginate();
+    expect(globalHydrated.docs[0]).toBeInstanceOf(mongoose.Document);
+    expect(globalChainedHydrated.docs[0]).toBeInstanceOf(mongoose.Document);
   });
 
   it('supports useEstimatedCount, useCustomCountFn, and customFind', async () => {

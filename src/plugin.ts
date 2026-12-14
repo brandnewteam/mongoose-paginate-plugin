@@ -57,7 +57,8 @@ function extractOptionsFromQuery(
   }
 
   const mongooseOpts = query.mongooseOptions();
-  if (mongooseOpts.lean !== undefined) {
+  const schemaLean = query.model?.schema?.options?.lean;
+  if (mongooseOpts.lean !== undefined && mongooseOpts.lean !== schemaLean) {
     derived.lean = mongooseOpts.lean;
   }
   if (mongooseOpts.populate && typeof mongooseOpts.populate === 'object') {

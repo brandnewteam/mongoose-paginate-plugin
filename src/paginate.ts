@@ -339,13 +339,18 @@ export async function executePaginate<T = any>(
         findQuery.populate(normalized.populate);
       }
     }
+    const schemaLean = model.schema?.options?.lean as boolean | Record<string, unknown> | undefined;
+    const effectiveLean = normalized.lean !== undefined ? normalized.lean : schemaLean;
+
     if (normalized.lean !== undefined) {
       findQuery.lean(buildLeanOption(normalized));
+    } else if (effectiveLean && normalized.leanWithVirtuals) {
+      findQuery.lean(buildLeanOption({ ...normalized, lean: effectiveLean }));
     }
 
     const docs = (await findQuery.exec()) as T[];
 
-    if (normalized.lean && normalized.leanWithId && Array.isArray(docs)) {
+    if (effectiveLean && normalized.leanWithId && Array.isArray(docs)) {
       applyLeanWithId(docs);
     }
 
