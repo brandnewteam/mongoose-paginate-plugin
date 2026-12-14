@@ -53,6 +53,7 @@
     "typecheck:types": "tsc -p test/types/tsconfig.json --noEmit && tsc -p test/types/checkjs/jsconfig.json --noEmit && tsc -p test/types/checkjs-nodenext/jsconfig.json --noEmit",
     "typecheck:mongoose9": "tsc -p test/types/mongoose9/tsconfig.json --noEmit",
     "typecheck:mongoose8": "tsc -p test/types/mongoose8/tsconfig.json --noEmit && tsc -p test/types/mongoose8-checkjs/jsconfig.json --noEmit",
+    "typecheck:mongoose8:strict": "tsc -p test/types/mongoose8/tsconfig.json --noEmit --skipLibCheck false",
     "test": "vitest run",
     "test:unit": "vitest run test/unit",
     "test:integration": "vitest run test/integration",
