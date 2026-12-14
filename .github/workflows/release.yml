@@ -1,0 +1,85 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    name: Verify and Publish to npm
+    if: startsWith(github.event.release.tag_name, 'v') && !github.event.release.draft
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+          cache: npm
+
+      - name: Verify release tag matches package.json version
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          EXPECTED_TAG="v${PKG_VERSION}"
+          if [ "${RELEASE_TAG}" != "${EXPECTED_TAG}" ]; then
+            echo "Release tag '${RELEASE_TAG}' does not match package.json version '${EXPECTED_TAG}'"
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build, validate exports, typecheck, and run unit tests
+        run: |
+          npm run build
+          npm run check:exports
+          npm run typecheck
+          npm run typecheck:types
+          npm run typecheck:mongoose9
+          npm run typecheck:mongoose8
+          npm run test:unit
+
+      - name: Start MongoDB 7 single-node replica set
+        run: |
+          docker run -d --name mongo7 -p 27017:27017 mongo:7 --replSet rs0 --bind_ip_all
+          for i in $(seq 1 30); do
+            docker exec mongo7 mongosh --quiet --eval 'db.adminCommand({ ping: 1 }).ok' | grep -q 1 && break
+            sleep 1
+          done
+          docker exec mongo7 mongosh --quiet --eval 'rs.initiate()'
+          for i in $(seq 1 30); do
+            docker exec mongo7 mongosh --quiet --eval 'db.hello().isWritablePrimary' | grep -q true && exit 0
+            sleep 1
+          done
+          echo "MongoDB 7 replica set primary election failed"
+          exit 1
+
+      - name: Run integration tests against MongoDB 7
+        env:
+          MONGODB_URI: mongodb://127.0.0.1:27017/?directConnection=true
+          REQUIRE_TRANSACTIONS: '1'
+        run: npm run test:integration
+
+      - name: Stop MongoDB 7 container
+        if: always()
+        run: docker rm -f mongo7 || true
+
+      - name: Publish to npmjs.org (OIDC Trusted Publishing + Provenance)
+        env:
+          IS_PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          if [ "${IS_PRERELEASE}" = "true" ]; then
+            npm publish --provenance --access public --tag next
+          else
+            npm publish --provenance --access public
+          fi
