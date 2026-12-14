@@ -21,6 +21,9 @@ async function verifyMongoose9QueryFilter() {
   const _sku: string | undefined = res.docs[0]?.sku;
   void _sku;
 
+  // @ts-expect-error Mongoose 9 rejects boolean values for numeric fields
+  await Product.paginate({ price: true });
+
   const leanRes = await Product.paginate(filter, { lean: true });
   const _leanSku: string | undefined = leanRes.docs[0]?.sku;
   void _leanSku;

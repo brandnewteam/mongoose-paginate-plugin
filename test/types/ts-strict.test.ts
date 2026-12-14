@@ -89,11 +89,7 @@ async function verifyTypeInference() {
     await Order.paginate(filter, opts);
   void paged;
 
-  // 3. Invalid filter field value must fail typecheck
-  // @ts-expect-error total must be number or numeric operator, not boolean
-  await Order.paginate({ total: true });
-
-  // 4. Lean result inference
+  // 3. Lean result inference
   const leanRes = await Order.paginate(filter, { lean: true, leanWithVirtuals: true });
   const leanDoc: LeanPaginateDocument<IOrder> | undefined = leanRes.docs[0];
   const _leanCode: string | undefined = leanDoc?.code;
@@ -103,7 +99,7 @@ async function verifyTypeInference() {
   // @ts-expect-error lean documents do not have Mongoose Document .save() method
   leanDoc?.save();
 
-  // 5. Custom labels (default Record<string, any> and explicit generic override)
+  // 4. Custom labels (default Record<string, any> and explicit generic override)
   const labels: CustomLabels = { docs: 'items', totalDocs: 'count', meta: 'paginator' };
   const dynamicCustom = await Order.paginate(filter, { customLabels: labels });
   void dynamicCustom.items;
@@ -116,7 +112,7 @@ async function verifyTypeInference() {
   const _customCount: number = typedCustom.paginator.count;
   void _customCount;
 
-  // 6. Chainable query helper (`schema.query.paginate`)
+  // 5. Chainable query helper (`schema.query.paginate`)
   const queryPaged = await Order.find({ status: 'open' })
     .sort({ total: -1 })
     .paginate({ page: 1, limit: 5 });
