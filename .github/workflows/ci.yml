@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Node ${{ matrix.node }} / Mongoose ${{ matrix.mongoose }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['20.19', '22', '24']
+        mongoose: ['8', '9']
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js ${{ matrix.node }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install target Mongoose major (${{ matrix.mongoose }})
+        if: matrix.mongoose != '9'
+        run: npm install --no-save "mongoose@^${{ matrix.mongoose }}.0.0"
+
+      - name: Build dual ESM + CJS output
+        run: npm run build
+
+      - name: Validate package exports (publint & attw)
+        run: npm run check:exports
+
+      - name: Typecheck source, TS consumers, and checkJs consumers
+        run: |
+          npm run typecheck
+          npm run typecheck:types
+          if [ "${{ matrix.mongoose }}" = "9" ]; then
+            npm run typecheck:mongoose9
+            npm run typecheck:mongoose8
+          else
+            npx tsc -p test/types/mongoose8/tsconfig.json --noEmit
+          fi
+
+      - name: Run unit tests
+        run: npm run test:unit
+
+      - name: Start MongoDB 7 single-node replica set
+        # GitHub Actions `services:` does not support passing `--replSet rs0` to mongo:7,
+        # so we launch the official `mongo:7` container directly to verify real transactions.
+        run: |
+          docker run -d --name mongo7 -p 27017:27017 mongo:7 --replSet rs0 --bind_ip_all
+          for i in $(seq 1 30); do
+            docker exec mongo7 mongosh --quiet --eval 'db.adminCommand({ ping: 1 }).ok' | grep -q 1 && break
+            sleep 1
+          done
+          docker exec mongo7 mongosh --quiet --eval 'rs.initiate()'
+          for i in $(seq 1 30); do
+            docker exec mongo7 mongosh --quiet --eval 'db.hello().isWritablePrimary' | grep -q true && exit 0
+            sleep 1
+          done
+          echo "MongoDB 7 replica set primary election failed"
+          exit 1
+
+      - name: Run integration tests against MongoDB 7
+        env:
+          MONGODB_URI: mongodb://127.0.0.1:27017/?directConnection=true
+          REQUIRE_TRANSACTIONS: '1'
+        run: npm run test:integration
+
+      - name: Stop MongoDB 7 container
+        if: always()
+        run: docker rm -f mongo7 || true
