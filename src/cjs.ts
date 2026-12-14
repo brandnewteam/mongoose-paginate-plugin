@@ -22,10 +22,10 @@ namespace paginate {
     TQueryHelpers = {},
     TInstanceMethods = {},
     TVirtuals = {},
-    THydratedDocumentType = import('mongoose').HydratedDocument<
+    THydratedDocumentType = Types.PaginateHydratedDocument<
       TRawDocType,
-      TVirtuals & TInstanceMethods,
-      TQueryHelpers & Types.PaginateQueryHelpers<TRawDocType>,
+      TQueryHelpers,
+      TInstanceMethods,
       TVirtuals
     >,
     TSchema = any,

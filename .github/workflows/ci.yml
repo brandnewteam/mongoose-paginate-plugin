@@ -83,3 +83,10 @@ jobs:
       - name: Stop MongoDB 7 container
         if: always()
         run: docker rm -f mongo7 || true
+
+      - name: Check ESM and CommonJS declarations against the minimum Mongoose 8 peer
+        if: matrix.mongoose == '8' && matrix.node == '24'
+        run: |
+          # Mongoose 8.0.0's Cursor predates the async disposal types in Node 24.
+          npm install --no-save mongoose-v8@npm:mongoose@8.0.0 @types/node@22
+          npm run typecheck:mongoose8

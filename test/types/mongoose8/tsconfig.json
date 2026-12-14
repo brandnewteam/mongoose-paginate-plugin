@@ -6,11 +6,11 @@
     "moduleResolution": "NodeNext",
     "strict": true,
     "noUncheckedIndexedAccess": true,
-    "skipLibCheck": true,
+    "skipLibCheck": false,
     "noEmit": true,
     "paths": {
       "mongoose": ["../../../node_modules/mongoose-v8/types/index.d.ts"]
     }
   },
-  "include": ["../ts-strict.test.ts", "./filter-query.test.ts"]
+  "include": ["../ts-strict.test.ts", "./filter-query.test.ts", "./hydration.test.cts"]
 }

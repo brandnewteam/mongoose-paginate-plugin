@@ -169,6 +169,16 @@ export interface PaginateQueryHelpers<
   ): Promise<PaginateResult<TResult>>;
 }
 
+// Let the installed Mongoose version supply its own HydratedDocument signature.
+// Early 8.x versions accept only three type arguments, newer versions also track virtuals.
+export type PaginateHydratedDocument<TRawDocType, TQueryHelpers, TInstanceMethods, TVirtuals> =
+  InstanceType<Model<
+    TRawDocType,
+    TQueryHelpers & PaginateQueryHelpers<TRawDocType>,
+    TInstanceMethods,
+    TVirtuals
+  >>;
+
 /**
  * Mongoose Model interface extended with `paginate()` static method and `paginate()` query helper.
  * Exported directly from `mongoose-paginate-plugin` without mutating/augmenting `mongoose`.
@@ -178,10 +188,10 @@ export interface PaginateModel<
   TQueryHelpers = {},
   TInstanceMethods = {},
   TVirtuals = {},
-  THydratedDocumentType = HydratedDocument<
+  THydratedDocumentType = PaginateHydratedDocument<
     TRawDocType,
-    TVirtuals & TInstanceMethods,
-    TQueryHelpers & PaginateQueryHelpers<TRawDocType>,
+    TQueryHelpers,
+    TInstanceMethods,
     TVirtuals
   >,
   TSchema = any,
