@@ -1,4 +1,4 @@
-import type { Model, PopulateOptions, Query, Schema } from 'mongoose';
+import type { Model, Query, Schema } from 'mongoose';
 import { executePaginate } from './paginate.js';
 import type {
   PaginateOptions,
@@ -7,14 +7,16 @@ import type {
   PaginateQueryExecutionOptions,
 } from './types.js';
 
-interface MongooseQueryInternals {
-  lean?: boolean | Record<string, unknown>;
-  populate?: Record<string, PopulateOptions>;
-}
-
 interface InternalQueryLike extends Query<any, any> {
   model: Model<any, any, any, any, any, any>;
 }
+
+const QUERY_GUARD_KEYS = [
+  'sanitizeFilter',
+  'sanitizeProjection',
+  'schemaLevelProjections',
+  'strictQuery',
+] as const;
 
 function extractOptionsFromQuery(
   query: InternalQueryLike,
@@ -54,12 +56,11 @@ function extractOptionsFromQuery(
     derived.offset = queryOpts.skip;
   }
 
-  const mongooseOpts = (query as unknown as { _mongooseOptions?: MongooseQueryInternals })
-    ._mongooseOptions;
-  if (mongooseOpts?.lean !== undefined && mongooseOpts.lean !== false) {
+  const mongooseOpts = query.mongooseOptions();
+  if (mongooseOpts.lean !== undefined && mongooseOpts.lean !== false) {
     derived.lean = mongooseOpts.lean;
   }
-  if (mongooseOpts?.populate && typeof mongooseOpts.populate === 'object') {
+  if (mongooseOpts.populate && typeof mongooseOpts.populate === 'object') {
     const populateValues = Object.values(mongooseOpts.populate);
     if (populateValues.length > 0) {
       derived.populate = populateValues;
@@ -67,7 +68,6 @@ function extractOptionsFromQuery(
   }
 
   const executionOptions: Record<string, unknown> = {};
-  let hasExecutionOptions = false;
   const handledKeys = new Set(['sort', 'collation', 'allowDiskUse', 'limit', 'skip']);
 
   for (const key of Object.keys(queryOpts)) {
@@ -77,11 +77,17 @@ function extractOptionsFromQuery(
     const value = queryOpts[key];
     if (key === 'session' || value !== undefined) {
       executionOptions[key] = value;
-      hasExecutionOptions = true;
     }
   }
 
-  if (hasExecutionOptions) {
+  // Mongoose keeps query safeguards separate from the driver options in getOptions().
+  for (const key of QUERY_GUARD_KEYS) {
+    if (mongooseOpts[key] !== undefined) {
+      executionOptions[key] = mongooseOpts[key];
+    }
+  }
+
+  if (Object.keys(executionOptions).length > 0) {
     derived.options = executionOptions as PaginateQueryExecutionOptions;
   }
 

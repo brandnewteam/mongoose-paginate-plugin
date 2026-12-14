@@ -53,7 +53,7 @@ describe('integration: Model.paginate and Query.prototype.paginate against Mongo
         pages: { type: Number, required: true },
         published: { type: Boolean, default: true },
         rating: { type: Number, required: true },
-        deleted: { type: Boolean, default: false },
+        deleted: { type: Boolean, default: false, select: false },
       },
       { timestamps: false },
     );
@@ -214,6 +214,37 @@ describe('integration: Model.paginate and Query.prototype.paginate against Mongo
     const firstAuthor = populated.docs[0]?.author as unknown as { name: string; country?: string };
     expect(firstAuthor.name).toBe('Ada Lovelace');
     expect(firstAuthor.country).toBeUndefined();
+  });
+
+  it('preserves projection safeguards when rebuilding a chained query', async () => {
+    const explicit = await Book.find({ pages: 350 }).select('+deleted').paginate();
+    expect(explicit.docs[0]?.deleted).toBe(true);
+
+    const guarded = await Book.find({ pages: 350 })
+      .sanitizeProjection(true)
+      .select('+deleted')
+      .paginate();
+    expect(guarded.docs[0]?.pages).toBe(350);
+    expect(guarded.docs[0]?.deleted).toBeUndefined();
+
+    const unprojected = await Book.find({ pages: 350 }).schemaLevelProjections(false).paginate();
+    expect(unprojected.docs[0]?.deleted).toBe(true);
+  });
+
+  it('respects strictQuery on a chained filter', async () => {
+    const query = Book.find().where('missingField').equals(1).setOptions({ strictQuery: 'throw' });
+    await expect(query.paginate()).rejects.toMatchObject({ name: 'StrictModeError' });
+  });
+
+  it('preserves filter sanitization for both count-only and find-only queries', async () => {
+    const query = () => Book.find({ pages: { $gte: 340 } }).setOptions({ sanitizeFilter: true });
+    const castError = { name: 'CastError', path: 'pages' };
+    await expect(query().paginate({ limit: 0 })).rejects.toMatchObject(castError);
+    await expect(query().paginate({ pagination: false })).rejects.toMatchObject(castError);
+
+    const override = await query().paginate({ options: { sanitizeFilter: false } });
+    expect(override.totalDocs).toBe(2);
+    expect(override.docs).toHaveLength(2);
   });
 
   it('applies collation consistently to both find and countDocuments', async () => {
