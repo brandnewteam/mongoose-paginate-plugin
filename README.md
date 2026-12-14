@@ -2,7 +2,7 @@
 
 Modern, zero-dependency pagination plugin for **Mongoose 8 & 9** with clean dual **ESM + CJS** exports and native TypeScript types (including `checkJs: true` + JSDoc projects) — without global `mongoose` module augmentation conflicts.
 
-Designed as a clean, drop-in replacement for `mongoose-paginate-v2`.
+Designed as a replacement for `mongoose-paginate-v2`: the same `Model.paginate(query, options)` call, options, and result shape, with a short list of [intentional differences](#migrating-from-mongoose-paginate-v2).
 
 ## Features
 
@@ -29,7 +29,7 @@ npm install mongoose-paginate-plugin
 ### TypeScript (ESM)
 
 ```ts
-import mongoose, { Schema } from 'mongoose';
+import mongoose, { Schema, type Types } from 'mongoose';
 import paginate, {
   type PaginateModel,
   type PaginateQueryHelpers,
@@ -39,6 +39,7 @@ interface IOrder {
   code: string;
   total: number;
   status: 'open' | 'paid';
+  customer: Types.ObjectId;
 }
 
 type OrderModel = PaginateModel<IOrder>;
@@ -47,6 +48,7 @@ const orderSchema = new Schema<IOrder, OrderModel, {}, PaginateQueryHelpers<IOrd
   code: { type: String, required: true },
   total: { type: Number, required: true },
   status: { type: String, enum: ['open', 'paid'], required: true },
+  customer: { type: Schema.Types.ObjectId, ref: 'Customer', required: true },
 });
 
 orderSchema.plugin(paginate);
@@ -110,7 +112,7 @@ async function listOrders(req) {
 | `page` | `number \| string` | `1` | 1-based page number (accepts numeric strings such as `req.query.page`; invalid/non-positive values fall back to `1`). |
 | `limit` | `number \| string` | `10` | Maximum docs per page (accepts numeric strings; `limit: 0` returns `docs: []` with metadata). |
 | `offset` | `number \| string` | `undefined` | Explicit skip offset; when provided, takes precedence over `page` and includes `offset` in the result. |
-| `pagination` | `boolean` | `true` | Set to `false` to return all matching documents without `skip`/`limit`. |
+| `pagination` | `boolean` | `true` | Set to `false` to return all matching documents without `skip`/`limit`. No count runs: `totalDocs` is the number of documents returned, so `useEstimatedCount` and `useCustomCountFn` are not used. |
 | `sort` | `string \| object \| array` | `undefined` | Mongoose sort specification. |
 | `select` | `string \| string[] \| object` | `undefined` | Fields to include/exclude (`.select(...)`). |
 | `projection` | `ProjectionType<T>` | `undefined` | Projection passed directly to `Model.find(query, projection)`. |
@@ -122,14 +124,16 @@ async function listOrders(req) {
 | `allowDiskUse` | `boolean` | `undefined` | Enables `allowDiskUse` on the find query. |
 | `read` | `{ pref, tags? } \| string` | `undefined` | Read preference applied to count and find queries. |
 | `options` | `QueryOptions` | `undefined` | Extra Mongoose query execution options (e.g., `{ session, maxTimeMS, comment }`). |
-| `useEstimatedCount` | `boolean` | `false` | Uses `estimatedDocumentCount()` for faster total counts outside transactions (automatically falls back to `countDocuments()` inside active transactions). |
-| `useCustomCountFn` | `() => number \| Promise<number>` | `undefined` | Custom count function overriding built-in counting. |
-| `customFind` | `string` | `'find'` | Custom static method name on the model to execute instead of `find`. |
+| `useEstimatedCount` | `boolean` | `false` | Uses `estimatedDocumentCount()` for faster total counts. The estimate covers the whole collection and ignores the filter, so use it only with an empty filter. Inside an active transaction it falls back to `countDocuments()`, which does apply the filter. |
+| `useCustomCountFn` | `(query) => number \| Promise<number>` | `undefined` | Custom count function overriding built-in counting. Receives the filter being paginated. |
+| `customFind` | `string` | `'find'` | Custom static method name on the model to execute instead of `find`. It is called with `(filter, projection)` and must return a `find` query; anything else (for example `deleteMany`) is rejected with a `TypeError` before it runs. |
 | `customLabels` | `CustomLabels` | default labels | Rename or omit (`false`) result keys, or wrap metadata under `meta: 'keyName'`. |
 
 ### Global & Per-Schema Defaults
 
 Precedence order (highest wins): per-call `options` > chained query options > per-schema plugin options > `paginate.options` > built-in defaults. Explicit `undefined` values in call options do not clobber lower-level defaults.
+
+The chained helper carries over the query's filter, projection, sort, collation, `skip`/`limit`, `lean`, `populate`, and execution options (session, read preference, `maxTimeMS`, `hint`, …). `.transform()` and `.orFail()` are not applied to the paginated result.
 
 ```ts
 // Global defaults
@@ -146,6 +150,8 @@ paginate.options = {
 // Per-schema defaults
 orderSchema.plugin(paginate, { limit: 50 });
 ```
+
+The ESM and CommonJS builds are separate module instances, so `paginate.options` set through `import` is not seen by code that loads the plugin with `require()`, and vice versa.
 
 ## Return Shape
 
@@ -179,6 +185,24 @@ Outside an active transaction, `count` and `find` execute concurrently with `Pro
 - **Promise-only**: callback arguments are not supported; use `async`/`await` or `.then()`.
 - **No module augmentation**: import `PaginateModel`, `PaginateOptions`, `PaginateResult`, etc. from `'mongoose-paginate-plugin'` instead of `'mongoose'`.
 - **Omitted legacy utilities**: `paginateSubDocs` and `PaginationParameters` are intentionally not included (validate/sanitize HTTP query params in your controller layer; numeric strings for `page`, `limit`, and `offset` are parsed automatically).
+- **`forceCountFn` is not supported** and is ignored.
+
+### Behavior differences
+
+Results match `mongoose-paginate-v2` for ordinary `page`/`limit` calls. These cases differ:
+
+| Case | `mongoose-paginate-v2` | `mongoose-paginate-plugin` |
+| --- | --- | --- |
+| Empty filter (`{}`) | May count with `estimatedDocumentCount()` (skipping `countDocuments` middleware) depending on version/options. | Always counts with `countDocuments()` unless `useEstimatedCount: true` is explicitly set, so middleware such as soft-delete filters applies. |
+| Chained `Model.find(...).paginate()` | Uses only the filter; chained `.sort()`, `.select()`, `.limit()`, `.lean()`, etc. are dropped. | Chained options are applied (see precedence above). |
+| `offset` in the result | Present whenever `page` is not passed (`offset: 0` by default). | Present only when the `offset` option is passed. |
+| `pagingCounter` with `offset` | `(page - 1) * limit + 1` | `offset + 1` |
+| `hasNextPage` with `offset` | `page < totalPages` | `offset + limit < totalDocs` |
+| `limit: 0` with `page: 3` | `page: 1` | `page: 3` |
+| Negative or `null` `limit` | Treated as `0` (no documents). | Falls back to the default limit. |
+| Partly numeric strings (`page: '2abc'`) | Parsed with `parseInt` (`2`). | Rejected; falls back to the default. |
+| `customLabels: { docs: false }` | Documents returned under a literal `"false"` key. | The documents key is omitted. |
+| `customFind` returning a non-`find` query | Executed. | Rejected with a `TypeError`. |
 
 ## Development
 
@@ -188,6 +212,7 @@ npm run check:exports
 npm run typecheck
 npm run typecheck:types
 npm run typecheck:mongoose8
+npm run typecheck:mongoose8:strict
 npm run typecheck:mongoose9
 npm run test:unit
 MONGODB_URI="mongodb://127.0.0.1:27017/?directConnection=true" npm run test:integration
