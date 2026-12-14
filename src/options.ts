@@ -210,6 +210,10 @@ export function normalizeOptions(
     normalized.read = read;
   }
   if (executionOptions !== undefined) {
+    if (!pagination) {
+      delete executionOptions.skip;
+      delete executionOptions.limit;
+    }
     normalized.options = executionOptions;
   }
   if (typeof merged.useCustomCountFn === 'function') {

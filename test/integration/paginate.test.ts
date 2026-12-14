@@ -176,6 +176,21 @@ describe('integration: Model.paginate and Query.prototype.paginate against Mongo
     expect(res.hasNextPage).toBe(false);
   });
 
+  it('ignores execution-level skip and limit when pagination is disabled', async () => {
+    const options = { skip: 1, limit: 1, sort: { pages: -1 } };
+    const all = await Book.paginate({ category: 'science' }, { pagination: false, options });
+
+    expect(all.docs).toHaveLength(10);
+    expect(all.docs[0]?.pages).toBe(350);
+    expect(all.totalDocs).toBe(10);
+    expect(all.limit).toBe(10);
+    expect(options).toEqual({ skip: 1, limit: 1, sort: { pages: -1 } });
+
+    const paged = await Book.paginate({ category: 'science' }, { page: 2, limit: 2, options });
+    expect(paged.docs.map((doc) => doc.pages)).toEqual([330, 320]);
+    expect(paged.totalDocs).toBe(10);
+  });
+
   it('supports select, projection, populate, allowDiskUse, read, and options', async () => {
     const selected = await Book.paginate(
       {},
