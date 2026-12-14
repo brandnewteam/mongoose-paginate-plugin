@@ -1,0 +1,399 @@
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import mongoose, { Schema, type Connection, type Types } from 'mongoose';
+import mongooseLeanVirtuals from 'mongoose-lean-virtuals';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import paginate, { type PaginateModel, type PaginateQueryHelpers } from '../../src/index.js';
+import { createTestConnection } from './mongo-helper.js';
+
+interface IAuthor {
+  name: string;
+  country: string;
+}
+
+interface IBook {
+  title: string;
+  author: Types.ObjectId;
+  category: string;
+  pages: number;
+  published: boolean;
+  rating: number;
+  deleted?: boolean;
+}
+
+interface IBookVirtuals {
+  summary: string;
+}
+
+type BookModel = PaginateModel<IBook, PaginateQueryHelpers<IBook>, {}, IBookVirtuals>;
+
+describe('integration: Model.paginate and Query.prototype.paginate against MongoDB 7', () => {
+  let connection: Connection;
+  let cleanup: (() => Promise<void>) | undefined;
+  let Author: mongoose.Model<IAuthor>;
+  let Book: BookModel;
+  let authorIds: Types.ObjectId[] = [];
+
+  beforeAll(async () => {
+    const ctx = await createTestConnection();
+    connection = ctx.connection;
+    cleanup = ctx.cleanup;
+
+    const authorSchema = new Schema<IAuthor>({
+      name: { type: String, required: true },
+      country: { type: String, required: true },
+    });
+    Author = connection.model<IAuthor>('Author', authorSchema);
+
+    const bookSchema = new Schema<IBook, BookModel, {}, PaginateQueryHelpers<IBook>, IBookVirtuals>(
+      {
+        title: { type: String, required: true },
+        author: { type: Schema.Types.ObjectId, ref: 'Author', required: true },
+        category: { type: String, required: true },
+        pages: { type: Number, required: true },
+        published: { type: Boolean, default: true },
+        rating: { type: Number, required: true },
+        deleted: { type: Boolean, default: false },
+      },
+      { timestamps: false },
+    );
+
+    bookSchema.virtual('summary').get(function () {
+      return `${this.title} (${this.pages}p)`;
+    });
+
+    bookSchema.statics.findPublished = function (filter: Record<string, unknown> = {}, projection?: any) {
+      return this.find({ ...filter, published: true }, projection);
+    };
+
+    bookSchema.plugin(mongooseLeanVirtuals);
+    bookSchema.plugin(paginate);
+
+    Book = connection.model<IBook, BookModel>('Book', bookSchema);
+
+    const authors = await Author.insertMany([
+      { name: 'Ada Lovelace', country: 'UK' },
+      { name: 'Alan Turing', country: 'UK' },
+      { name: 'Grace Hopper', country: 'US' },
+    ]);
+    authorIds = authors.map((a) => a._id);
+
+    const docs: IBook[] = [];
+    for (let i = 1; i <= 25; i++) {
+      docs.push({
+        title: i % 2 === 0 ? `Book ${String(i).padStart(2, '0')}` : `book ${String(i).padStart(2, '0')}`,
+        author: authorIds[(i - 1) % authorIds.length]!,
+        category: i <= 15 ? 'tech' : 'science',
+        pages: 100 + i * 10,
+        published: i <= 20,
+        rating: (i % 5) + 1,
+        deleted: i > 23,
+      });
+    }
+    await Book.insertMany(docs);
+  });
+
+  afterEach(() => {
+    delete paginate.options;
+  });
+
+  afterAll(async () => {
+    await cleanup?.();
+  });
+
+  it('paginates with default options (page 1, limit 10)', async () => {
+    const res = await Book.paginate();
+
+    expect(res.docs).toHaveLength(10);
+    expect(res.totalDocs).toBe(25);
+    expect(res.limit).toBe(10);
+    expect(res.totalPages).toBe(3);
+    expect(res.page).toBe(1);
+    expect(res.pagingCounter).toBe(1);
+    expect(res.hasPrevPage).toBe(false);
+    expect(res.hasNextPage).toBe(true);
+    expect(res.prevPage).toBeNull();
+    expect(res.nextPage).toBe(2);
+    expect(res.offset).toBeUndefined();
+  });
+
+  it('navigates pages and accepts numeric string page/limit (req.query style)', async () => {
+    const res = await Book.paginate(
+      { category: 'tech' },
+      { page: '2', limit: '6', sort: { pages: 1 } },
+    );
+
+    expect(res.totalDocs).toBe(15);
+    expect(res.limit).toBe(6);
+    expect(res.totalPages).toBe(3);
+    expect(res.page).toBe(2);
+    expect(res.pagingCounter).toBe(7);
+    expect(res.hasPrevPage).toBe(true);
+    expect(res.hasNextPage).toBe(true);
+    expect(res.prevPage).toBe(1);
+    expect(res.nextPage).toBe(3);
+    expect(res.docs.map((d) => d.pages)).toEqual([170, 180, 190, 200, 210, 220]);
+  });
+
+  it('returns empty docs with full metadata when limit is 0', async () => {
+    const res = await Book.paginate({ category: 'tech' }, { limit: 0 });
+
+    expect(res.docs).toEqual([]);
+    expect(res.totalDocs).toBe(15);
+    expect(res.limit).toBe(0);
+    expect(res.totalPages).toBe(1);
+    expect(res.page).toBe(1);
+    expect(res.hasPrevPage).toBe(false);
+    expect(res.hasNextPage).toBe(false);
+    expect(res.prevPage).toBeNull();
+    expect(res.nextPage).toBeNull();
+  });
+
+  it('supports offset pagination', async () => {
+    const res = await Book.paginate({}, { offset: 20, limit: 10, sort: { pages: 1 } });
+
+    expect(res.docs).toHaveLength(5);
+    expect(res.totalDocs).toBe(25);
+    expect(res.offset).toBe(20);
+    expect(res.page).toBe(3);
+    expect(res.pagingCounter).toBe(21);
+    expect(res.hasPrevPage).toBe(true);
+    expect(res.prevPage).toBe(2);
+    expect(res.hasNextPage).toBe(false);
+    expect(res.nextPage).toBeNull();
+    expect(res.docs[0]?.pages).toBe(310);
+  });
+
+  it('returns all matching docs when pagination is false', async () => {
+    const res = await Book.paginate({ category: 'science' }, { pagination: false, sort: { pages: 1 } });
+
+    expect(res.docs).toHaveLength(10);
+    expect(res.totalDocs).toBe(10);
+    expect(res.limit).toBe(10);
+    expect(res.totalPages).toBe(1);
+    expect(res.page).toBe(1);
+    expect(res.hasPrevPage).toBe(false);
+    expect(res.hasNextPage).toBe(false);
+  });
+
+  it('supports select, projection, populate, allowDiskUse, read, and options', async () => {
+    const selected = await Book.paginate(
+      {},
+      {
+        limit: 3,
+        sort: { pages: 1 },
+        select: 'title pages',
+        allowDiskUse: true,
+        read: { pref: 'primary' },
+        options: { maxTimeMS: 5_000 },
+      },
+    );
+    expect(selected.docs[0]?.title).toBe('book 01');
+    expect(selected.docs[0]?.category).toBeUndefined();
+
+    const projected = await Book.paginate(
+      {},
+      {
+        limit: 2,
+        sort: { pages: 1 },
+        projection: { title: 1, category: 1 },
+        lean: true,
+      },
+    );
+    expect(projected.docs[0]?.category).toBe('tech');
+    expect(projected.docs[0]?.pages).toBeUndefined();
+
+    const populated = await Book.paginate(
+      {},
+      {
+        limit: 3,
+        sort: { pages: 1 },
+        populate: { path: 'author', select: 'name' },
+      },
+    );
+    const firstAuthor = populated.docs[0]?.author as unknown as { name: string; country?: string };
+    expect(firstAuthor.name).toBe('Ada Lovelace');
+    expect(firstAuthor.country).toBeUndefined();
+  });
+
+  it('applies collation consistently to both find and countDocuments', async () => {
+    const res = await Book.paginate(
+      { title: 'BOOK 01' },
+      {
+        collation: { locale: 'en', strength: 2 },
+        sort: { title: 1 },
+      },
+    );
+
+    expect(res.totalDocs).toBe(1);
+    expect(res.docs).toHaveLength(1);
+    expect(res.docs[0]?.title).toBe('book 01');
+  });
+
+  it('supports lean, leanWithId (true/false), and leanWithVirtuals', async () => {
+    const leanDefault = await Book.paginate({}, { limit: 2, sort: { pages: 1 }, lean: true });
+    const firstLean = leanDefault.docs[0]!;
+    expect(firstLean).not.toBeInstanceOf(mongoose.Document);
+    expect(firstLean.id).toBe(String(firstLean._id));
+
+    const leanNoId = await Book.paginate(
+      {},
+      { limit: 2, sort: { pages: 1 }, lean: true, leanWithId: false },
+    );
+    expect(leanNoId.docs[0]?.id).toBeUndefined();
+
+    const leanVirtuals = await Book.paginate(
+      {},
+      { limit: 2, sort: { pages: 1 }, lean: true, leanWithVirtuals: true },
+    );
+    expect((leanVirtuals.docs[0] as unknown as IBookVirtuals).summary).toBe('book 01 (110p)');
+  });
+
+  it('supports useEstimatedCount, useCustomCountFn, and customFind', async () => {
+    const estimated = await Book.paginate({}, { limit: 5, useEstimatedCount: true });
+    expect(estimated.totalDocs).toBe(25);
+    expect(estimated.docs).toHaveLength(5);
+
+    const customCount = await Book.paginate(
+      { category: 'tech' },
+      {
+        limit: 5,
+        useCustomCountFn: async () => 100,
+      },
+    );
+    expect(customCount.totalDocs).toBe(100);
+    expect(customCount.totalPages).toBe(20);
+    expect(customCount.docs).toHaveLength(5);
+
+    const customFind = await Book.paginate(
+      {},
+      {
+        limit: 5,
+        customFind: 'findPublished',
+        useCustomCountFn: () => Book.countDocuments({ published: true }),
+      },
+    );
+    expect(customFind.totalDocs).toBe(20);
+    expect(customFind.docs.every((d) => d.published)).toBe(true);
+  });
+
+  it('supports customLabels, label omission, meta nesting, and global paginate.options', async () => {
+    paginate.options = {
+      limit: 4,
+      customLabels: {
+        docs: 'items',
+        totalDocs: 'total',
+      },
+    };
+
+    const res = await Book.paginate(
+      { category: 'tech' },
+      {
+        page: 2,
+        customLabels: {
+          meta: 'paginator',
+          pagingCounter: false,
+        },
+      },
+    );
+
+    expect(res.items).toHaveLength(4);
+    expect(res.paginator).toEqual({
+      total: 15,
+      limit: 4,
+      totalPages: 4,
+      page: 2,
+      hasPrevPage: true,
+      hasNextPage: true,
+      prevPage: 1,
+      nextPage: 3,
+    });
+    expect(res.paginator.pagingCounter).toBeUndefined();
+  });
+
+  it('supports schema.query.paginate chainable helper', async () => {
+    const res = await Book.find({ category: 'tech' })
+      .sort({ pages: -1 })
+      .select('title pages author')
+      .populate('author', 'name')
+      .lean()
+      .paginate({ page: 1, limit: 3 });
+
+    expect(res.totalDocs).toBe(15);
+    expect(res.limit).toBe(3);
+    expect(res.docs).toHaveLength(3);
+    expect(res.docs.map((d) => d.pages)).toEqual([250, 240, 230]);
+    expect((res.docs[0] as any).id).toBe(String(res.docs[0]?._id));
+    expect((res.docs[0] as any).author.name).toBeTruthy();
+  });
+
+  it('works cleanly with Mongoose 8/9 async pre-hooks without next callback', async () => {
+    interface ISoftDoc {
+      label: string;
+      archived: boolean;
+    }
+
+    const hookLog: string[] = [];
+    const softSchema = new Schema<ISoftDoc>({
+      label: { type: String, required: true },
+      archived: { type: Boolean, default: false },
+    });
+
+    // Mongoose 9 compatible async pre-hooks (no `next` parameter)
+    softSchema.pre('find', async function () {
+      hookLog.push('pre:find');
+      this.where({ archived: false });
+    });
+    softSchema.pre('countDocuments', async function () {
+      hookLog.push('pre:countDocuments');
+      this.where({ archived: false });
+    });
+    softSchema.plugin(paginate);
+
+    const SoftModel = connection.model<ISoftDoc, PaginateModel<ISoftDoc>>('SoftDoc', softSchema);
+    await SoftModel.insertMany([
+      { label: 'a', archived: false },
+      { label: 'b', archived: false },
+      { label: 'c', archived: true },
+    ]);
+
+    const res = await SoftModel.paginate({}, { page: 1, limit: 10, sort: { label: 1 } });
+    expect(res.totalDocs).toBe(2);
+    expect(res.docs.map((d) => d.label)).toEqual(['a', 'b']);
+    expect(hookLog).toContain('pre:find');
+    expect(hookLog).toContain('pre:countDocuments');
+  });
+
+  it('works as a CommonJS drop-in via require(dist/cjs/index.cjs)', async () => {
+    const require = createRequire(import.meta.url);
+    const cjsPath = path.resolve(process.cwd(), 'dist/cjs/index.cjs');
+    const cjsPaginate = require(cjsPath);
+
+    expect(typeof cjsPaginate).toBe('function');
+
+    const cjsSchema = new Schema({ name: String, seq: Number });
+    cjsSchema.plugin(cjsPaginate, { limit: 2 });
+
+    const CjsModel = connection.model('CjsItem', cjsSchema) as unknown as PaginateModel<{
+      name: string;
+      seq: number;
+    }>;
+
+    await CjsModel.insertMany([
+      { name: 'one', seq: 1 },
+      { name: 'two', seq: 2 },
+      { name: 'three', seq: 3 },
+    ]);
+
+    const res = await CjsModel.paginate({}, { sort: { seq: 1 } });
+    expect(res.totalDocs).toBe(3);
+    expect(res.limit).toBe(2);
+    expect(res.docs.map((d) => d.name)).toEqual(['one', 'two']);
+
+    const queryRes = await CjsModel.find({ seq: { $gte: 2 } })
+      .sort({ seq: 1 })
+      .paginate({ limit: 5 });
+    expect(queryRes.totalDocs).toBe(2);
+    expect(queryRes.docs.map((d) => d.name)).toEqual(['two', 'three']);
+  });
+});
