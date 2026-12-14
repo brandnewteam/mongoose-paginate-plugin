@@ -16,6 +16,7 @@ const QUERY_GUARD_KEYS = [
   'sanitizeProjection',
   'schemaLevelProjections',
   'strictQuery',
+  'translateAliases',
 ] as const;
 
 function extractOptionsFromQuery(

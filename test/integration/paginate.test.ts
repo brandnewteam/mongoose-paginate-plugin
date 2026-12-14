@@ -262,6 +262,30 @@ describe('integration: Model.paginate and Query.prototype.paginate against Mongo
     expect(override.docs).toHaveLength(2);
   });
 
+  it('preserves translateAliases on a chained query', async () => {
+    interface IAliasDoc {
+      full_name: string;
+      name?: string;
+    }
+    const aliasSchema = new Schema<IAliasDoc>({
+      full_name: { type: String, alias: 'name', required: true },
+    });
+    aliasSchema.plugin(paginate);
+    const AliasModel = connection.model<IAliasDoc, PaginateModel<IAliasDoc>>(
+      'AliasItem',
+      aliasSchema,
+    );
+    await AliasModel.insertMany([{ full_name: 'Alice' }, { full_name: 'Bob' }]);
+
+    const res = await AliasModel.find({ name: 'Alice' })
+      .setOptions({ translateAliases: true })
+      .paginate();
+
+    expect(res.totalDocs).toBe(1);
+    expect(res.docs).toHaveLength(1);
+    expect(res.docs[0]?.full_name).toBe('Alice');
+  });
+
   it('applies collation consistently to both find and countDocuments', async () => {
     const res = await Book.paginate(
       { title: 'BOOK 01' },
