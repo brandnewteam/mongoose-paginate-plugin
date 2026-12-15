@@ -231,20 +231,31 @@ describe('integration: Model.paginate and Query.prototype.paginate against Mongo
     expect(firstAuthor.country).toBeUndefined();
   });
 
-  it('preserves projection safeguards when rebuilding a chained query', async () => {
+  it('preserves an explicit projection when rebuilding a chained query', async () => {
     const explicit = await Book.find({ pages: 350 }).select('+deleted').paginate();
     expect(explicit.docs[0]?.deleted).toBe(true);
-
-    const guarded = await Book.find({ pages: 350 })
-      .sanitizeProjection(true)
-      .select('+deleted')
-      .paginate();
-    expect(guarded.docs[0]?.pages).toBe(350);
-    expect(guarded.docs[0]?.deleted).toBeUndefined();
-
-    const unprojected = await Book.find({ pages: 350 }).schemaLevelProjections(false).paginate();
-    expect(unprojected.docs[0]?.deleted).toBe(true);
   });
+
+  // Mongoose 8 gained Query#sanitizeProjection() in 8.5 and Query#schemaLevelProjections() in 8.8.
+  it.runIf(typeof mongoose.Query.prototype.sanitizeProjection === 'function')(
+    'preserves sanitizeProjection when rebuilding a chained query',
+    async () => {
+      const guarded = await Book.find({ pages: 350 })
+        .sanitizeProjection(true)
+        .select('+deleted')
+        .paginate();
+      expect(guarded.docs[0]?.pages).toBe(350);
+      expect(guarded.docs[0]?.deleted).toBeUndefined();
+    },
+  );
+
+  it.runIf(typeof mongoose.Query.prototype.schemaLevelProjections === 'function')(
+    'preserves schemaLevelProjections when rebuilding a chained query',
+    async () => {
+      const unprojected = await Book.find({ pages: 350 }).schemaLevelProjections(false).paginate();
+      expect(unprojected.docs[0]?.deleted).toBe(true);
+    },
+  );
 
   it('respects strictQuery on a chained filter', async () => {
     const query = Book.find().where('missingField').equals(1).setOptions({ strictQuery: 'throw' });
@@ -252,10 +263,21 @@ describe('integration: Model.paginate and Query.prototype.paginate against Mongo
   });
 
   it('preserves filter sanitization for both count-only and find-only queries', async () => {
-    const query = () => Book.find({ pages: { $gte: 340 } }).setOptions({ sanitizeFilter: true });
+    const filter = { pages: { $gte: 340 } };
+    const query = () => Book.find(filter).setOptions({ sanitizeFilter: true });
     const castError = { name: 'CastError', path: 'pages' };
-    await expect(query().paginate({ limit: 0 })).rejects.toMatchObject(castError);
     await expect(query().paginate({ pagination: false })).rejects.toMatchObject(castError);
+
+    // Mongoose's own countDocuments() ignores sanitizeFilter before 8.24.3 and 9.9.2.
+    // The count-only path forwards the option either way and follows what Mongoose does with it.
+    const countSanitizes = await Book.countDocuments(filter)
+      .setOptions({ sanitizeFilter: true })
+      .then(() => false, () => true);
+    if (countSanitizes) {
+      await expect(query().paginate({ limit: 0 })).rejects.toMatchObject(castError);
+    } else {
+      expect((await query().paginate({ limit: 0 })).totalDocs).toBe(2);
+    }
 
     const override = await query().paginate({ options: { sanitizeFilter: false } });
     expect(override.totalDocs).toBe(2);

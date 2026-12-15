@@ -155,6 +155,8 @@ Precedence order (highest wins): per-call `options` > chained query options > pe
 
 The chained helper carries over the query's filter, projection, sort, collation, `skip`/`limit`, `lean`, `populate`, and execution options (session, read preference, `maxTimeMS`, `hint`, …). `.transform()` and `.orFail()` are not applied to the paginated result.
 
+It also carries over Mongoose's query safeguards: `sanitizeFilter`, `sanitizeProjection`, `schemaLevelProjections`, `strictQuery` and `translateAliases`. Each one works as far as the installed Mongoose supports it. `sanitizeProjection` needs Mongoose 8.5 and `schemaLevelProjections` needs 8.8. A count-only page (`limit: 0`) applies `sanitizeFilter` from Mongoose 8.24.3 and 9.9.2, the releases where `countDocuments()` started to honour it. Pages that fetch documents sanitize the filter on every supported version.
+
 ```ts
 // Global defaults
 paginate.options = {

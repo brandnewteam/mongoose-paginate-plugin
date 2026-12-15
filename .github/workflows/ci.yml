@@ -80,6 +80,16 @@ jobs:
           REQUIRE_TRANSACTIONS: '1'
         run: npm run test:integration
 
+      - name: Run unit and integration tests against the minimum Mongoose 8 peer
+        if: matrix.mongoose == '8' && matrix.node == '24'
+        env:
+          MONGODB_URI: mongodb://127.0.0.1:27017/?directConnection=true
+          REQUIRE_TRANSACTIONS: '1'
+        run: |
+          npm install --no-save mongoose@8.4.0
+          npm run test:unit
+          npm run test:integration
+
       - name: Stop MongoDB 7 container
         if: always()
         run: docker rm -f mongo7 || true
