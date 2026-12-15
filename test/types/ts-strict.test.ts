@@ -382,6 +382,126 @@ async function verifyQueryExecution(lean: boolean) {
 
 void verifyQueryExecution;
 
+async function verifyDistinctPagination(lean: boolean) {
+  const query = Order.find().distinct('code');
+  const values = await query;
+  const codes: string[] = values;
+  values[0]?.toUpperCase();
+  // @ts-expect-error executing distinct returns field values
+  values[0]?.code;
+  // @ts-expect-error an assignment cannot change the distinct field's type
+  const wrongCodes: number[] = await Order.find().distinct('code').lean();
+  void [codes, wrongCodes];
+
+  const plain = await query.paginate({ lean: true });
+  plain.docs[0]?.code.toUpperCase();
+  plain.docs[0]?._id.toHexString();
+  // @ts-expect-error pagination returns orders, not strings
+  plain.docs[0]?.toUpperCase();
+  // @ts-expect-error lean orders are plain objects
+  plain.docs[0]?.save();
+
+  const inherited = await query.paginate();
+  inherited.docs[0]?.code.toUpperCase();
+  inherited.docs[0]?.save();
+  inherited.docs[0]?.formattedTotal();
+  // @ts-expect-error hydrated orders are not strings either
+  inherited.docs[0]?.toUpperCase();
+
+  const hydrated = await query.paginate({ lean: false });
+  hydrated.docs[0]?.save();
+  hydrated.docs[0]?.formattedTotal();
+  // @ts-expect-error the distinct field does not determine the document type
+  hydrated.docs[0]?.toUpperCase();
+
+  const dynamic = await query.paginate({ lean });
+  for (const doc of dynamic.docs) {
+    doc.code.toUpperCase();
+    // @ts-expect-error the query returns documents in both branches
+    doc.toUpperCase();
+    // @ts-expect-error narrow the runtime flag's result before saving
+    doc.save();
+    if ('save' in doc) {
+      await doc.save();
+      doc.formattedTotal();
+    }
+  }
+
+  const numeric = Order.distinct('total');
+  (await numeric)[0]?.toFixed();
+  const page = await numeric.paginate({ lean: true });
+  page.docs[0]?.total.toFixed();
+  // @ts-expect-error the page does not contain numbers
+  page.docs[0]?.toFixed();
+
+  const mapped = query.transform(items => items.map(code => code.toUpperCase()));
+  (await mapped)[0]?.toUpperCase();
+  (await mapped.paginate()).docs[0]?.formattedTotal();
+  const withCustomer = Order.find().populate<{ customer: { name: string } }>('customer');
+  const populated = await withCustomer.distinct('code').paginate();
+  populated.docs[0]?.customer.name.toUpperCase();
+  populated.docs[0]?.save();
+  const populatedLean = await withCustomer.lean().distinct('code').paginate();
+  populatedLean.docs[0]?.customer.name.toUpperCase();
+  // @ts-expect-error changing operation retains both population and lean
+  populatedLean.docs[0]?.save();
+
+  const chained = Order.find().lean().distinct('code');
+  (await chained)[0]?.toUpperCase();
+  const inheritedLean = await chained.paginate();
+  inheritedLean.docs[0]?.code.toUpperCase();
+  // @ts-expect-error distinct retains the query's lean option for pagination
+  inheritedLean.docs[0]?.save();
+  (await chained.paginate({ lean: false })).docs[0]?.formattedTotal();
+  const customLean = Order.find().lean<{ code: string }[]>().distinct('code');
+  (await customLean)[0]?.toUpperCase();
+  const fromCustomLean = await customLean.paginate();
+  fromCustomLean.docs[0]?.code.toUpperCase();
+  // @ts-expect-error lean<T>() still enables lean when distinct replaces its result
+  fromCustomLean.docs[0]?.save();
+  const reversed = Order.distinct('code').lean();
+  (await reversed)[0]?.toUpperCase();
+  // @ts-expect-error lean after distinct also applies to the new find
+  (await reversed.paginate()).docs[0]?.save();
+  const chainedFlag = await Order.find().distinct('code').lean(lean).paginate();
+  for (const doc of chainedFlag.docs) {
+    doc.code.toUpperCase();
+    // @ts-expect-error lean may have been enabled on the query
+    doc.save();
+    if ('save' in doc) doc.formattedTotal();
+  }
+}
+
+void verifyDistinctPagination;
+
+async function verifyOtherOperations() {
+  const update = await Order.updateOne({}, { total: 5 }).paginate();
+  update.docs[0]?.formattedTotal();
+  // @ts-expect-error paginate does not return the update result
+  update.docs[0]?.modifiedCount;
+  const removed = await Order.deleteMany({}).paginate({ lean: true });
+  removed.docs[0]?.code.toUpperCase();
+  // @ts-expect-error paginate does not return the deletion result
+  removed.docs[0]?.deletedCount;
+  // @ts-expect-error lean orders still have no document methods
+  removed.docs[0]?.save();
+  const modified = await Order.findOneAndUpdate({}, {}, { includeResultMetadata: true }).paginate();
+  modified.docs[0]?.save();
+  // @ts-expect-error the new find has no operation metadata
+  modified.docs[0]?.lastErrorObject;
+  const modifiedLean = await Order.findOneAndUpdate({}, {}, { includeResultMetadata: true, lean: true })
+    .paginate();
+  modifiedLean.docs[0]?._id.toHexString();
+  // @ts-expect-error lean applies to the underlying document
+  modifiedLean.docs[0]?.save();
+  const count = await Order.estimatedDocumentCount().paginate({ lean: true });
+  count.docs[0]?.code.toUpperCase();
+  // @ts-expect-error pagination returns plain documents
+  count.docs[0]?.save();
+}
+
+void verifyOtherOperations;
+
 interface Invoice {
   customer: mongoose.Types.ObjectId;
   reviewers: mongoose.Types.ObjectId[];
@@ -389,6 +509,15 @@ interface Invoice {
 declare const Invoices: PaginateModel<Invoice>;
 
 async function verifyPopulatedDocuments(lean: boolean) {
+  const ids = Invoices.distinct('customer').lean({ virtuals: true });
+  (await ids)[0]?.toHexString();
+  const invoices = await ids.paginate();
+  invoices.docs[0]?.customer.toHexString();
+  // @ts-expect-error an ObjectId is also an object, but is not an invoice
+  invoices.docs[0]?.toHexString();
+  // @ts-expect-error the query uses a lean options object
+  invoices.docs[0]?.save();
+
   type Customer = HydratedDocument<{ name: string }, { greet(): string }>;
   type Paths = { customer: Customer; reviewers: Customer[] };
   const query = Invoices.find().populate<Paths>(['customer', 'reviewers']);

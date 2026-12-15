@@ -84,7 +84,11 @@ With no per-call `lean` option, the query helper keeps the chained query's docum
 
 The query helper preserves the paths typed with `.populate<Paths>()`. Lean results include plain objects for populated references, including arrays. Passing `populate` to `paginate()` replaces the chained population, so the previous path types no longer apply. Pass `populate: []` to clear all paths.
 
-The helper also preserves an explicit `.lean<T>()` shape when lean stays enabled. Pagination runs a new `find`, so `.transform()` and `.orFail()` only affect the original query.
+The helper also preserves an explicit `.lean<T>()` shape on document queries when lean stays enabled. Pagination runs a new `find`, so `.transform()` and `.orFail()` only affect the original query.
+
+After `.distinct('code')`, `paginate()` returns matching documents, including those with duplicate codes. Await the original query directly to get the unique codes. Likewise, paginating a count or write query returns matching documents without executing the original operation.
+
+When combining a typed projection with `distinct()` or switching lean mode more than once, set the final mode in `paginate({ lean: true })` or `paginate({ lean: false })`. Mongoose's query type can lose the last lean setting in these chains.
 
 TypeScript can reference `mongoose-paginate-plugin/types` in emitted declarations for exported queries. This entry point is for types only. Import the plugin from `mongoose-paginate-plugin`.
 

@@ -2,11 +2,14 @@ import type {
   ClientSession,
   Document,
   FlattenMaps,
+  GetLeanResultType,
   HydratedDocument,
   Model,
+  ModifyResult,
   PopulateOptions,
   ProjectionType,
   Query,
+  QueryOpThatReturnsDocument,
   QueryOptions,
   QueryWithHelpers,
   Require_id,
@@ -181,16 +184,57 @@ type QueryWithResult<Q, Result, Extra = {}> = QueryWithHelpers<
   QueryParts<Q>['op']
 >;
 
+// A list of distinct values or a write receipt carries no hydration information.
+// Mongoose forwards the helpers even when a chained operation replaces ResultType.
+declare const queryLean: unique symbol;
+export interface QueryLean<Flag extends boolean> {
+  [queryLean]: () => Flag;
+}
+
+// The raw type alone cannot reproduce a projected query's native lean result.
+// Let Mongoose resolve its own overloads for these specialized document shapes.
+type UnprojectedQuery<Q> = QueryParts<Q>['op'] extends QueryOpThatReturnsDocument
+  ? keyof QueryParts<Q>['doc'] extends keyof QueryDocType<Q> ? Q : never
+  : Q;
+
+type NativeLeanResult<Q> = GetLeanResultType<
+  QueryParts<Q>['raw'],
+  Awaited<Q>,
+  QueryParts<Q>['op']
+> | Extract<Awaited<Q>, null>;
+
+// Instantiate Mongoose's own lean<T> on a query carrying the flag. This keeps
+// the version-specific result parameters, including Mongoose 9's lean projection.
+type ExplicitLeanQuery<Q, T> = ReturnType<(
+  query: Query<
+    Awaited<Q>,
+    QueryParts<Q>['doc'],
+    QueryParts<Q>['helpers'] & QueryLean<true>,
+    QueryParts<Q>['raw'],
+    QueryParts<Q>['op']
+  >,
+) => ReturnType<typeof query.lean<T>>>;
+
 type QueryItem<Result> = unknown extends Result
   ? unknown
   : Result extends Array<infer Item>
     ? Item
     : Result extends object ? Result : never;
 
+// Only document operations describe the rows of the new find. A distinct()
+// field can itself contain objects, so inspecting the array element is insufficient.
+// findOneAnd* may wrap its document in metadata when includeResultMetadata is set.
+type DocumentResult<Op, Result> = Op extends 'find' | 'findOne'
+  ? Result
+  : Op extends QueryOpThatReturnsDocument
+    ? Result extends Document
+      ? Result
+      : Result extends ModifyResult<infer Doc> ? ModifyResult<Doc>['value'] : Result
+    : unknown;
+
 // orFail() removes null from a single-document query without changing lean.
-type QueryDocType<Q> = [QueryItem<QueryResult<Q>>] extends [never]
-  ? unknown
-  : QueryItem<QueryResult<Q>>;
+type QueryDocType<Q, Item = QueryItem<DocumentResult<QueryParts<Q>['op'], QueryResult<Q>>>> =
+  [Item] extends [never] ? unknown : Item;
 
 // Paths that populate<Paths>() typed: the ones that no longer match the schema's raw type.
 // Keys Mongoose adds to the raw type itself (`_id`, `__v`) are checked against the hydrated document.
@@ -257,8 +301,11 @@ type LeanQueryDocType<Q, Raw, Hydrated, Doc = QueryDocType<Q>> = WithPopulatedPa
   PlainPaths<QueryPopulatedPaths<Q, Raw, Hydrated>>
 >;
 
+type FallbackDoc<Q, Raw, Hydrated, Lean = Q extends QueryLean<infer Flag> ? Flag : false> =
+  Lean extends true ? LeanQueryDocType<Q, Raw, Hydrated> : HydratedQueryDocType<Q, Raw, Hydrated>;
+
 type InheritedDoc<Q, Raw, Hydrated, Doc = QueryDocType<Q>> = unknown extends Doc
-  ? Hydrated
+  ? FallbackDoc<Q, Raw, Hydrated>
   : Doc extends Document<any> ? Doc : LeanQueryDocType<Q, Raw, Hydrated, Doc>;
 
 type DynamicDoc<Q, Raw, Hydrated> =
@@ -300,17 +347,38 @@ export interface PaginateQueryHelpers<
     _?: null,
   ): QueryWithResult<Q, Mapped, TransformInput<QueryResult<Q>, Mapped>>;
 
+  // Prefer the native result over one inferred from an assignment context.
+  lean<Q extends AnyQuery>(
+    this: Q & UnprojectedQuery<Q>,
+    value?: true | Extract<QueryOptions['lean'], object>,
+    _?: null,
+  ): QueryWithResult<Q, NativeLeanResult<Q>, QueryLean<true>>;
+
+  lean<Result, Q extends AnyQuery = Extract<this, AnyQuery>>(
+    this: Q & UnprojectedQuery<Q>,
+    value?: true | Extract<QueryOptions['lean'], object>,
+    _?: null,
+  ): ExplicitLeanQuery<Q, Result>;
+
   // Early Mongoose 8 types treat even literal false as a lean request.
   lean<Q extends AnyQuery>(
     this: Q,
     value: false,
-  ): QueryWithResult<Q, FindResult<Q, HydratedQueryDocType<Q, TRawDocType, THydratedDocumentType>>>;
+  ): QueryWithResult<
+    Q,
+    FindResult<Q, HydratedQueryDocType<Q, TRawDocType, THydratedDocumentType>>,
+    QueryLean<false>
+  >;
 
   lean<Q extends AnyQuery, Flag extends boolean>(
     this: Q,
     value: Flag & (boolean extends Flag ? unknown : never),
     _?: null,
-  ): QueryWithResult<Q, FindResult<Q, DynamicDoc<Q, TRawDocType, THydratedDocumentType>>>;
+  ): QueryWithResult<
+    Q,
+    FindResult<Q, DynamicDoc<Q, TRawDocType, THydratedDocumentType>>,
+    QueryLean<boolean>
+  >;
 
   paginate<TCustomResult = Record<string, any>>(
     this: QueryWithHelpers<any, any, any, any>,

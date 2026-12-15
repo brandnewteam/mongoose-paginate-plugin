@@ -498,6 +498,49 @@ describe('integration: Model.paginate and Query.prototype.paginate against Mongo
     expect(cleared.docs[0]?.author).toBeInstanceOf(mongoose.Types.ObjectId);
   });
 
+  it('paginates the matching documents and leaves the distinct query executable', async () => {
+    const categories = Book.find({ category: 'tech' }).distinct('category');
+    const page = await categories.paginate();
+    expect(page.totalDocs).toBe(15);
+    expect(page.docs).toHaveLength(10);
+    expect(page.docs[0]).toBeInstanceOf(Book);
+    expect(page.docs[0]?.save).toBeTypeOf('function');
+    for (const lean of [true, false]) {
+      const { docs } = await categories.paginate({ lean, sort: { pages: 1 }, limit: 2 });
+      expect(docs.map(book => book.title)).toEqual(['book 01', 'Book 02']);
+      for (const book of docs) {
+        expect(book.category).toBe('tech');
+        expect('save' in book).toBe(!lean);
+        expect(book).not.toHaveProperty('toUpperCase');
+      }
+    }
+    expect(await categories).toEqual(['tech']);
+
+    const chained = Book.find({ category: 'tech' }).lean().distinct('category');
+    expect((await chained.paginate()).docs[0]).not.toHaveProperty('save');
+    expect((await chained.paginate({ lean: false })).docs[0]).toBeInstanceOf(Book);
+    const reversed = Book.distinct('category', { category: 'tech' }).lean();
+    expect((await reversed.paginate()).docs[0]).not.toHaveProperty('save');
+    expect(await reversed).toEqual(['tech']);
+  });
+
+  it('uses only the filter of count and write operations without executing them', async () => {
+    const filter = { pages: 110 };
+    const count = await Book.countDocuments(filter).paginate();
+    expect(count.docs[0]?.title).toBe('book 01');
+    const update = await Book.updateOne(filter, { pages: 0 }).paginate();
+    expect(update.docs[0]).toBeInstanceOf(Book);
+    expect(update.docs[0]?.pages).toBe(110);
+    const modified = await Book.findOneAndUpdate(filter, { pages: 0 }, { includeResultMetadata: true })
+      .paginate();
+    expect(modified.docs[0]).toBeInstanceOf(Book);
+    expect(modified.docs[0]).not.toHaveProperty('lastErrorObject');
+    const removal = await Book.deleteMany(filter).paginate({ lean: true });
+    expect(removal.docs[0]?.title).toBe('book 01');
+    expect(removal.docs[0]).not.toHaveProperty('save');
+    expect(await Book.countDocuments(filter)).toBe(1);
+  });
+
   it('inherits lean but executes a new find without transform or orFail', async () => {
     for (const lean of [true, false]) {
       const { docs } = await Book.find().lean(lean).paginate({ limit: 1 });
