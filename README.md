@@ -74,6 +74,20 @@ const chained = await Order.find({ status: 'open' })
   .paginate({ page: 2, limit: 10 });
 ```
 
+When `lean` is a runtime boolean, either in the options or in `.lean(flag)`, TypeScript allows both hydrated and plain documents. The same applies to options annotated as `PaginateOptions<IOrder>`.
+
+- Check `'save' in doc` before calling `doc.save()`.
+- Use `const options = { lean: false } satisfies PaginateOptions<IOrder>` to validate fixed options and preserve the literal value of `lean`.
+- An explicit type argument such as `Order.paginate<PaginateHydratedDocument<IOrder>>(filter, options)` overrides inference. TypeScript trusts this type without checking it against the options.
+
+With no per-call `lean` option, the query helper keeps the chained query's document type. The static method assumes hydrated documents. If global or schema defaults enable lean mode, pass `lean` explicitly to keep the types in sync.
+
+The query helper preserves the paths typed with `.populate<Paths>()`. Lean results include plain objects for populated references, including arrays. Passing `populate` to `paginate()` replaces the chained population, so the previous path types no longer apply. Pass `populate: []` to clear all paths.
+
+The helper also preserves an explicit `.lean<T>()` shape when lean stays enabled. Pagination runs a new `find`, so `.transform()` and `.orFail()` only affect the original query.
+
+TypeScript can reference `mongoose-paginate-plugin/types` in emitted declarations for exported queries. This entry point is for types only. Import the plugin from `mongoose-paginate-plugin`.
+
 ### JavaScript CommonJS (`checkJs: true` + JSDoc)
 
 ```js
@@ -186,6 +200,7 @@ Outside an active transaction, `count` and `find` execute concurrently with `Pro
 - **No module augmentation**: import `PaginateModel`, `PaginateOptions`, `PaginateResult`, etc. from `'mongoose-paginate-plugin'` instead of `'mongoose'`.
 - **Omitted legacy utilities**: `paginateSubDocs` and `PaginationParameters` are intentionally not included (validate/sanitize HTTP query params in your controller layer; numeric strings for `page`, `limit`, and `offset` are parsed automatically).
 - **`forceCountFn` is not supported** and is ignored.
+- **Document types follow `lean`**. If you annotate options as `PaginateOptions<T>`, narrow the document type before using instance methods or preserve the literal option with `satisfies`. See the [TypeScript example](#typescript-esm).
 
 ### Behavior differences
 

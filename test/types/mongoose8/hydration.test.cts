@@ -1,4 +1,5 @@
 import paginate = require('mongoose-paginate-plugin');
+import type { PaginateResult } from 'mongoose-paginate-plugin/types';
 
 interface Product {
   sku: string;
@@ -30,3 +31,16 @@ async function verifyCommonJsHydration() {
 }
 
 void verifyCommonJsHydration;
+
+async function verifyCommonJsQuery(lean: boolean) {
+  const query = ProductModel.find().lean(lean).transform(rows => rows.map(row => row.sku));
+  const skus: string[] = await query;
+  const page = await query.paginate();
+  const compatible: PaginateResult<Product> = page;
+  page.docs[0]?.sku.toUpperCase();
+  // @ts-expect-error lean may be enabled when the query is paginated
+  page.docs[0]?.save();
+  void [skus, compatible];
+}
+
+void verifyCommonJsQuery;

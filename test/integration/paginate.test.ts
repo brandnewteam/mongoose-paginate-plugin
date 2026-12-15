@@ -485,6 +485,37 @@ describe('integration: Model.paginate and Query.prototype.paginate against Mongo
     expect((res.docs[0] as any).author.name).toBeTruthy();
   });
 
+  it('propagates lean to populated references and replaces populate per call', async () => {
+    const byAuthor = () => Book.find().populate<{ author: mongoose.HydratedDocument<IAuthor> }>('author');
+    for (const lean of [true, false]) {
+      const { docs } = await byAuthor().paginate({ lean, limit: 1 });
+      const book = docs[0]!;
+      expect(book.author.name).toBeTruthy();
+      expect('save' in book).toBe(!lean);
+      expect('save' in book.author).toBe(!lean);
+    }
+    const cleared = await byAuthor().paginate({ lean: true, populate: [], limit: 1 });
+    expect(cleared.docs[0]?.author).toBeInstanceOf(mongoose.Types.ObjectId);
+  });
+
+  it('inherits lean but executes a new find without transform or orFail', async () => {
+    for (const lean of [true, false]) {
+      const { docs } = await Book.find().lean(lean).paginate({ limit: 1 });
+      expect('save' in docs[0]!).toBe(!lean);
+    }
+    const transformed = Book.find().transform(rows => rows.map(row => ({ upper: row.title.toUpperCase() })));
+    const page = await transformed.paginate({ lean: true, limit: 1 });
+    expect(page.docs[0]?.title).toBeTruthy();
+    expect(page.docs[0]).not.toHaveProperty('upper');
+    expect((await transformed)[0]?.upper).toBeTruthy();
+
+    const single = await Book.findOne().lean().orFail().paginate({ limit: 2 });
+    expect(single.docs).toHaveLength(2);
+    expect(single.docs[0]).not.toHaveProperty('save');
+    const missing = await Book.findOne({ pages: -1 }).lean().orFail().paginate();
+    expect(missing.docs).toEqual([]);
+  });
+
   it('works cleanly with Mongoose 8/9 async pre-hooks without next callback', async () => {
     interface ISoftDoc {
       label: string;

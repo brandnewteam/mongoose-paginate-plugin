@@ -30,7 +30,7 @@ const Order = /** @type {any} */ (mongoose.model('CheckJsOrder', orderSchema));
  * @returns {Promise<import('mongoose-paginate-plugin').PaginateResult<import('mongoose').HydratedDocument<OrderDoc>>>}
  */
 async function listOrders(page, limit) {
-  /** @type {import('mongoose-paginate-plugin').PaginateOptions<OrderDoc>} */
+  /** @satisfies {import('mongoose-paginate-plugin').PaginateOptions<OrderDoc>} */
   const options = {
     page,
     limit,
@@ -57,6 +57,12 @@ async function runExamples() {
   const leanId = leanResult.docs[0]?.id;
   /** @type {number | undefined} */
   const leanAmount = leanResult.docs[0]?.amount;
+
+  /** @type {import('mongoose-paginate-plugin').PaginateOptions<OrderDoc>} */
+  const options = { lean: true };
+  const page = await Order.paginate({}, options);
+  // @ts-expect-error a broadly typed options object can enable lean mode
+  page.docs[0]?.save();
 
   const customResult = await Order.paginate(
     {},
