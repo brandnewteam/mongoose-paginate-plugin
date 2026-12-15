@@ -1,5 +1,5 @@
-import type { Model, Query, Schema } from 'mongoose';
-import { executePaginate } from './paginate.js';
+import type { Query, QueryOptions, Schema } from 'mongoose';
+import { executePaginate, type RuntimeModel } from './paginate.js';
 import type {
   PaginateOptions,
   PaginatePlugin,
@@ -8,7 +8,7 @@ import type {
 } from './types.js';
 
 interface InternalQueryLike extends Query<any, any> {
-  model: Model<any, any, any, any, any, any>;
+  model: RuntimeModel;
 }
 
 const QUERY_GUARD_KEYS = [
@@ -57,7 +57,7 @@ function extractOptionsFromQuery(
     derived.offset = queryOpts.skip;
   }
 
-  const mongooseOpts = query.mongooseOptions();
+  const mongooseOpts: QueryOptions = query.mongooseOptions();
   const schemaLean = query.model?.schema?.options?.lean;
   if (mongooseOpts.lean !== undefined && mongooseOpts.lean !== schemaLean) {
     derived.lean = mongooseOpts.lean;
@@ -101,7 +101,7 @@ export const paginate: PaginatePlugin = function paginatePlugin(
   pluginOptions?: PaginatePluginOptions,
 ): void {
   schema.statics.paginate = function paginateStatic(
-    this: Model<any, any, any, any, any, any>,
+    this: RuntimeModel,
     query?: Record<string, unknown>,
     options?: PaginateOptions,
   ) {

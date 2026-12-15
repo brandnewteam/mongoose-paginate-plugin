@@ -79,7 +79,7 @@ describe('integration: runtime compatibility with Mongoose 8', () => {
   });
 
   it('handles transactions and transactionAsyncLocalStorage safely on Mongoose 8', async (ctx) => {
-    if (!txSupported) {
+    if (!txSupported || /^8\.[0-3]\./.test(mongoose8.version)) {
       ctx.skip();
       return;
     }

@@ -1,3 +1,4 @@
+import './query-inference.test.js';
 import mongoose, { Schema, type HydratedDocument, type Model } from 'mongoose';
 import paginate, {
   paginate as namedPaginate,
@@ -246,9 +247,17 @@ async function verifyQueryHelperInference(lean: boolean) {
   // @ts-expect-error the query helper reads the same literal
   queryLeanOptions.docs[0]?.save();
 
-  // Broadly typed options keep the paths typed by populate on both branches.
+  // Broad options can clear a virtual path as well as a stored reference.
   const populatedBroad = await Order.find().populate<Populated>('customer').paginate(opts);
   for (const doc of populatedBroad.docs) {
+    // @ts-expect-error populate: [] would leave this virtual path absent
+    doc.customer.name.toUpperCase();
+    if ('customer' in doc) doc.customer.name.toUpperCase();
+    if ('save' in doc) await doc.save();
+  }
+  const leanOnly: Pick<PaginateOptions<IOrder>, 'lean'> = { lean };
+  const retained = await Order.find().populate<Populated>('customer').paginate(leanOnly);
+  for (const doc of retained.docs) {
     doc.customer.name.toUpperCase();
     if ('save' in doc) {
       doc.customer.name.toUpperCase();

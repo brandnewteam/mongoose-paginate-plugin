@@ -3,7 +3,7 @@ import path from 'node:path';
 import mongoose, { Schema, type Connection, type Types } from 'mongoose';
 import mongooseLeanVirtuals from 'mongoose-lean-virtuals';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import paginate, { type PaginateModel, type PaginateQueryHelpers } from '../../src/index.js';
+import paginate, { type PaginateFilter, type PaginateModel, type PaginateQueryHelpers } from '../../src/index.js';
 import { createTestConnection } from './mongo-helper.js';
 
 interface IAuthor {
@@ -204,7 +204,7 @@ describe('integration: Model.paginate and Query.prototype.paginate against Mongo
       },
     );
     expect(selected.docs[0]?.title).toBe('book 01');
-    expect(selected.docs[0]?.category).toBeUndefined();
+    expect(selected.docs[0]?.get('category')).toBeUndefined();
 
     const projected = await Book.paginate(
       {},
@@ -216,7 +216,7 @@ describe('integration: Model.paginate and Query.prototype.paginate against Mongo
       },
     );
     expect(projected.docs[0]?.category).toBe('tech');
-    expect(projected.docs[0]?.pages).toBeUndefined();
+    expect(projected.docs[0]).not.toHaveProperty('pages');
 
     const populated = await Book.paginate(
       {},
@@ -237,25 +237,22 @@ describe('integration: Model.paginate and Query.prototype.paginate against Mongo
   });
 
   // Mongoose 8 gained Query#sanitizeProjection() in 8.5 and Query#schemaLevelProjections() in 8.8.
-  it.runIf(typeof mongoose.Query.prototype.sanitizeProjection === 'function')(
-    'preserves sanitizeProjection when rebuilding a chained query',
-    async () => {
-      const guarded = await Book.find({ pages: 350 })
-        .sanitizeProjection(true)
-        .select('+deleted')
-        .paginate();
-      expect(guarded.docs[0]?.pages).toBe(350);
-      expect(guarded.docs[0]?.deleted).toBeUndefined();
-    },
-  );
+  it('preserves sanitizeProjection when rebuilding a chained query', async (ctx) => {
+    const query = Book.find({ pages: 350 });
+    if (!('sanitizeProjection' in query) || typeof query.sanitizeProjection !== 'function') return ctx.skip();
+    query.sanitizeProjection(true);
+    const guarded = await query.select('+deleted').paginate();
+    expect(guarded.docs[0]?.pages).toBe(350);
+    expect(guarded.docs[0]?.deleted).toBeUndefined();
+  });
 
-  it.runIf(typeof mongoose.Query.prototype.schemaLevelProjections === 'function')(
-    'preserves schemaLevelProjections when rebuilding a chained query',
-    async () => {
-      const unprojected = await Book.find({ pages: 350 }).schemaLevelProjections(false).paginate();
-      expect(unprojected.docs[0]?.deleted).toBe(true);
-    },
-  );
+  it('preserves schemaLevelProjections when rebuilding a chained query', async (ctx) => {
+    const query = Book.find({ pages: 350 });
+    if (!('schemaLevelProjections' in query) || typeof query.schemaLevelProjections !== 'function') return ctx.skip();
+    query.schemaLevelProjections(false);
+    const unprojected = await query.paginate();
+    expect(unprojected.docs[0]?.deleted).toBe(true);
+  });
 
   it('respects strictQuery on a chained filter', async () => {
     const query = Book.find().where('missingField').equals(1).setOptions({ strictQuery: 'throw' });
@@ -355,7 +352,8 @@ describe('integration: Model.paginate and Query.prototype.paginate against Mongo
 
   it('aligns native schema lean across Model.paginate and chained queries', async () => {
     type ItemDoc = { code: string };
-    const schema = new Schema<ItemDoc>({ code: String }, { lean: true });
+    const schemaOptions = { lean: true, timestamps: false };
+    const schema = new Schema<ItemDoc>({ code: String }, schemaOptions);
     schema.plugin(paginate);
     const Item = connection.model<ItemDoc, PaginateModel<ItemDoc>>('LeanItem', schema);
     await Item.create({ code: 'A' });
@@ -431,7 +429,7 @@ describe('integration: Model.paginate and Query.prototype.paginate against Mongo
 
   it('passes the filter to useCustomCountFn from Model.paginate and chained queries', async () => {
     const seen: unknown[] = [];
-    const useCustomCountFn = (query: Record<string, unknown>) => {
+    const useCustomCountFn = (query: PaginateFilter<IBook>) => {
       seen.push(query);
       return Book.countDocuments(query);
     };
@@ -518,6 +516,103 @@ describe('integration: Model.paginate and Query.prototype.paginate against Mongo
     }
     const cleared = await byAuthor().paginate({ lean: true, populate: [], limit: 1 });
     expect(cleared.docs[0]?.author).toBeInstanceOf(mongoose.Types.ObjectId);
+
+    const repeated = await byAuthor().paginate({ populate: 'author', lean: false });
+    expect(repeated.docs[0]?.author).toBeInstanceOf(Author);
+    const captured = await Book.find().lean().populate('author').lean(false).paginate();
+    expect(captured.docs[0]).toBeInstanceOf(Book);
+    expect(captured.docs[0]?.author).toHaveProperty('name');
+    expect(captured.docs[0]?.author).not.toHaveProperty('save');
+    const reset = await Book.find().lean().populate('author').paginate({ populate: 'author', lean: false });
+    expect(reset.docs[0]?.author).toBeInstanceOf(Author);
+    for (const lean of [true, false]) {
+      const { docs } = await byAuthor().paginate({
+        lean,
+        populate: [{ path: 'author', options: { lean: !lean } }],
+        limit: 1,
+      });
+      expect(docs[0] instanceof Book).toBe(!lean);
+      expect(docs[0]?.author instanceof Author).toBe(lean);
+    }
+  });
+
+  it('merges lean independently of projection and population', async () => {
+    const projected = await Book.find({}, { title: 1, _id: 0 }).paginate({ lean: true });
+    expect(projected.docs[0]).toEqual({ title: expect.any(String) });
+    const selected = () => Book.find().select<Pick<IBook, 'title'>>('title');
+    const restored = await selected().paginate({ populate: [], lean: false });
+    expect(restored.docs[0]).toBeInstanceOf(Book);
+    expect(restored.docs[0]?.toObject()).not.toHaveProperty('pages');
+    const replacement = await selected().lean().paginate({ select: 'pages' });
+    expect(replacement.docs[0]?.pages).toBeTypeOf('number');
+    expect(replacement.docs[0]).not.toHaveProperty('title');
+    for (const lean of [undefined, false]) {
+      const { docs } = await selected().lean().paginate({ lean, populate: [], limit: 1 });
+      expect(docs[0]?.title).toBeTruthy();
+      expect(docs[0] instanceof Book).toBe(lean === false);
+    }
+  });
+
+  it('applies execution options before chained and per-call lean', async () => {
+    const options = { lean: true };
+    const fromStatic = await Book.paginate({}, { options });
+    const fromQuery = await Book.find().paginate({ options });
+    const fromSetter = await Book.find().setOptions(options).paginate();
+    for (const page of [fromStatic, fromQuery, fromSetter]) {
+      expect(page.docs[0]?.title).toBeTruthy();
+      expect(page.docs[0]).not.toHaveProperty('save');
+    }
+    const chained = await Book.find().lean(false).paginate({ options });
+    expect(chained.docs[0]).toBeInstanceOf(Book);
+    const perCall = await Book.find().lean().paginate({ options, lean: false });
+    expect(perCall.docs[0]).toBeInstanceOf(Book);
+    const nested = await Book.find().lean().paginate({ options: { lean: false } });
+    expect(nested.docs[0]).not.toHaveProperty('save');
+  });
+
+  it('keeps the query mode when an operation has the same result type as transform', async () => {
+    const titles = () => Book.find().transform(rows => rows.map(row => row.title));
+    const categories = await titles().distinct('category').lean().paginate();
+    const counted = await Book.find().transform(rows => rows.length).countDocuments().lean().paginate();
+    const populated = await titles().populate<{ author: IAuthor }>('author').paginate({ lean: true });
+    for (const page of [categories, counted, populated]) {
+      expect(page.docs[0]?.title).toBeTruthy();
+      expect(page.docs[0]).not.toHaveProperty('save');
+      expect(page.docs[0]).not.toHaveProperty('toUpperCase');
+    }
+    expect(populated.docs[0]?.author.name).toBeTruthy();
+    const direct = Book.find({ category: 'tech' }).lean().distinct('category').orFail().lean(false);
+    expect((await direct.paginate()).docs[0]).toBeInstanceOf(Book);
+    expect(await direct).toEqual(['tech']);
+  });
+
+  it('keeps lean on single-document and write queries without executing a write', async () => {
+    const filter = { pages: 110 };
+    for (const lean of [true, false]) {
+      const updated = await Book.findOneAndUpdate(filter, { pages: 1 }).lean(lean).paginate();
+      const deleted = await Book.findOneAndDelete(filter).lean(lean).paginate();
+      const replaced = await Book.findOneAndReplace(filter, { pages: 1 }).lean(lean).paginate();
+      const single = await Book.find(filter).lean(lean).findOne().paginate();
+      const fromOptions = await Book.findOneAndUpdate(filter, { pages: 1 }, { lean }).paginate();
+      for (const page of [updated, deleted, replaced, single, fromOptions]) {
+        expect(page.docs[0]?.pages).toBe(110);
+        expect(page.docs[0] instanceof Book).toBe(!lean);
+      }
+    }
+    const restored = await Book.findOneAndUpdate(filter, { pages: 1 }).lean().lean(false).paginate();
+    expect(restored.docs[0]).toBeInstanceOf(Book);
+    expect(await Book.countDocuments(filter)).toBe(1);
+  });
+
+  it('keeps metadata and document mode when executing the original update', async () => {
+    for (const lean of [true, false]) {
+      const query = Book.findOneAndUpdate({ pages: 110 }, { pages: 110 }, { includeResultMetadata: true }).lean(lean);
+      const page = await query.paginate();
+      expect(page.docs[0]?.pages).toBe(110);
+      const result = await query;
+      expect(result.value?.pages).toBe(110);
+      expect(result.value instanceof Book).toBe(!lean);
+    }
   });
 
   it('paginates the matching documents and leaves the distinct query executable', async () => {

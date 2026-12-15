@@ -6,7 +6,7 @@ Designed as a replacement for `mongoose-paginate-v2`: the same `Model.paginate(q
 
 ## Features
 
-- **Mongoose 8 & 9 compatible** (`peerDependencies: "^8.4.0 || ^9.0.0"`), tested against both majors (`FilterQuery` in v8 and `QueryFilter` in v9, plus async pre-hooks without `next`).
+- **Mongoose 8 & 9 compatible** (`peerDependencies: "^8.0.0 || ^9.0.0"`), tested against both majors (`FilterQuery` in v8 and `QueryFilter` in v9, plus async pre-hooks without `next`).
 - **Dual ESM + CJS** (`import` and `require()` both return the callable plugin directly) with `.d.ts` and `.d.cts` declarations verified via `publint` and `@arethetypeswrong/cli`.
 - **Zero module augmentation**: all types (`PaginateModel`, `PaginateOptions`, `PaginateResult`, `PaginateQueryHelpers`, `CustomLabels`, `PaginateFilter`) are exported directly from `mongoose-paginate-plugin`.
 - **Promise-only API**: registers `Model.paginate(query?, options?)` and schema-scoped query helper `Model.find(...).paginate(options?)` (`schema.query.paginate`).
@@ -16,7 +16,9 @@ Designed as a replacement for `mongoose-paginate-v2`: the same `Model.paginate(q
 ## Requirements
 
 - Node.js `>= 20.19.0`
-- Mongoose `^8.4.0 || ^9.0.0`
+- Mongoose `^8.0.0 || ^9.0.0`
+
+Two releases have known issues when TypeScript checks dependency declarations. Mongoose 8.3.0 references missing `kareem` types and 9.2.0 declares `UUIDToJSON` twice. Use a newer patch if you encounter either error. Automatic transaction context propagation requires Mongoose 8.4 or later. Earlier 8.x releases support explicit sessions.
 
 ## Installation
 
@@ -80,9 +82,9 @@ When `lean` is a runtime boolean, either in the options or in `.lean(flag)`, Typ
 - Use `const options = { lean: false } satisfies PaginateOptions<IOrder>` to validate fixed options and preserve the literal value of `lean`.
 - An explicit type argument such as `Order.paginate<PaginateHydratedDocument<IOrder>>(filter, options)` overrides inference. TypeScript trusts this type without checking it against the options.
 
-With no per-call `lean` option, the query helper keeps the chained query's document type. The static method assumes hydrated documents. If global or schema defaults enable lean mode, pass `lean` explicitly to keep the types in sync.
+The per-call `lean` option takes precedence over the chained query's setting, including `.setOptions({ lean })`. Both take precedence over `options.lean`. An omitted or `undefined` value preserves the preceding setting. In the absence of a known setting, TypeScript assumes hydrated documents. If global or schema defaults enable lean mode, pass `lean` explicitly to keep the types in sync.
 
-The query helper preserves the paths typed with `.populate<Paths>()`. Lean results include plain objects for populated references, including arrays. Passing `populate` to `paginate()` replaces the chained population, so the previous path types no longer apply. Pass `populate: []` to clear all paths.
+The query helper preserves paths typed with `.populate<Paths>()`. A populated reference can have its own lean setting. For example, `.lean().populate('customer').lean(false)` returns a hydrated parent with a plain customer. Passing `populate` to `paginate()` replaces the chained list. Literal paths requested again retain their declared types. Pass `populate: []` to clear all paths. If the list is only known at runtime, narrow a reference before using its populated fields.
 
 The helper also preserves an explicit `.lean<T>()` shape on document queries when lean stays enabled. Pagination runs a new `find`, so `.transform()` and `.orFail()` only affect the original query.
 
@@ -90,7 +92,7 @@ After `.distinct('code')`, `paginate()` returns matching documents, including th
 
 The last `.lean()` setting applies even across `distinct()`. For example, `Order.find().lean().distinct('code').lean(false).paginate()` returns hydrated orders. An explicit `lean` option passed to `paginate()` still takes precedence.
 
-Pagination preserves the fields in a typed projection. Use `.select<Pick<IOrder, 'code'>>('code')` for a projection that works across Mongoose 8 and 9. Inference from the projection argument to `find()` depends on the installed Mongoose version.
+Pagination preserves the fields in a typed projection. Use `.select<Pick<IOrder, 'code'>>('code')` for a projection that works across Mongoose 8 and 9. A per-call `select` or `projection` replaces that selection. Literal top-level fields and explicit `_id` exclusions are tracked. More complex projections passed to `find()` depend on the installed Mongoose version.
 
 TypeScript can reference `mongoose-paginate-plugin/types` in emitted declarations for exported queries. This entry point is for types only. Import the plugin from `mongoose-paginate-plugin`.
 
