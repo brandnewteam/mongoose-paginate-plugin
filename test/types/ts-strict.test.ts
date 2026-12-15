@@ -284,6 +284,11 @@ async function verifyQueryHelperInference(lean: boolean) {
   projectedLean.docs[0]?.display.toUpperCase();
   // @ts-expect-error lean: true keeps the shape given to lean<T>()
   projectedLean.docs[0]?.code;
+  const reset = await Order.find().lean<Summary[]>().paginate({ lean: false });
+  reset.docs[0]?.code.toUpperCase();
+  reset.docs[0]?.formattedTotal();
+  // @ts-expect-error an explicit lean result is not a database projection
+  reset.docs[0]?.display;
 
   // Single-document queries carry over .lean() as well.
   const single = await Order.findOne({ status: 'open' }).lean().paginate();
@@ -473,6 +478,98 @@ async function verifyDistinctPagination(lean: boolean) {
 }
 
 void verifyDistinctPagination;
+
+async function verifyProjectedDistinct(lean: boolean) {
+  const selected = Order.find().select<Pick<IOrder, 'code'>>('code');
+  const query = selected.lean().distinct('code');
+  const values: string[] = await query;
+  values[0]?.toUpperCase();
+
+  const page = await query.paginate();
+  page.docs[0]?.code.toUpperCase();
+  // @ts-expect-error the new find inherits lean
+  page.docs[0]?.save();
+  // @ts-expect-error only code was selected
+  page.docs[0]?.total;
+  const restored = await query.paginate({ lean: false });
+  restored.docs[0]?.save();
+  restored.docs[0]?.formattedTotal();
+  // @ts-expect-error changing hydration does not change the projection
+  restored.docs[0]?.total;
+
+  const reversed = await selected.distinct('code').lean().paginate();
+  reversed.docs[0]?.code.toUpperCase();
+  // @ts-expect-error distinct leaves the projection in place
+  reversed.docs[0]?.total;
+  // @ts-expect-error lean after distinct is still applied
+  reversed.docs[0]?.save();
+  const toggled = await selected.lean().lean(false).distinct('code').paginate();
+  toggled.docs[0]?.save();
+  // @ts-expect-error toggling twice cannot restore unselected fields
+  toggled.docs[0]?.total;
+  const dynamic = await selected.lean(lean).distinct('code').paginate();
+  for (const doc of dynamic.docs) {
+    doc.code.toUpperCase();
+    // @ts-expect-error neither branch includes total
+    doc.total;
+    // @ts-expect-error the flag may be true
+    doc.save();
+    if ('save' in doc) doc.formattedTotal();
+  }
+
+  // Recent Mongoose 9 versions also infer projections from the find arguments.
+  const projected = Order.find({}, { code: 1 }).lean();
+  const codes = projected.distinct('code');
+  (await codes)[0]?.toUpperCase();
+  const fromFind = await codes.paginate();
+  fromFind.docs[0]?.code.toUpperCase();
+  // @ts-expect-error typed find projections must not bypass lean tracking
+  fromFind.docs[0]?.save();
+  type HasTotal<T> = 'total' extends keyof T ? true : false;
+  const sameProjection: HasTotal<typeof fromFind.docs[number]> extends
+    HasTotal<Awaited<typeof projected>[number]> ? true : false = true;
+  void sameProjection;
+}
+
+void verifyProjectedDistinct;
+
+async function verifyLeanChanges(lean: boolean) {
+  const restored = Order.find().lean().distinct('code').lean(false);
+  (await restored)[0]?.toUpperCase();
+  const page = await restored.paginate();
+  page.docs[0]?.save();
+  page.docs[0]?.formattedTotal();
+  // @ts-expect-error the original operation still returns strings, the page returns documents
+  page.docs[0]?.toUpperCase();
+  const beforeDistinct = await Order.find().lean().lean(false).distinct('code').paginate();
+  beforeDistinct.docs[0]?.save();
+  const afterNative = await Order.find().lean().distinct('code').orFail().lean(false).paginate();
+  afterNative.docs[0]?.formattedTotal();
+  const afterCount = await Order.find().lean().countDocuments().lean(false).paginate();
+  afterCount.docs[0]?.save();
+  const withCustomer = await Order.find().lean().distinct('code').lean(false)
+    .populate<{ customer: { name: string } }>('customer').paginate();
+  withCustomer.docs[0]?.customer.name.toUpperCase();
+  withCustomer.docs[0]?.save();
+  const disabled = await Order.find().lean(lean).distinct('code').lean(false).paginate();
+  disabled.docs[0]?.formattedTotal();
+  const enabled = await restored.lean().paginate();
+  // @ts-expect-error lean was enabled again
+  enabled.docs[0]?.save();
+  const lastFalse = await restored.lean(true).lean(false).paginate();
+  lastFalse.docs[0]?.save();
+  const lastFlag = await restored.lean(lean).paginate();
+  for (const doc of lastFlag.docs) {
+    // @ts-expect-error the last flag can enable lean
+    doc.save();
+    if ('save' in doc) doc.formattedTotal();
+  }
+  const perCall = await restored.paginate({ lean: true });
+  // @ts-expect-error an explicit per-call option still wins
+  perCall.docs[0]?.save();
+}
+
+void verifyLeanChanges;
 
 async function verifyOtherOperations() {
   const update = await Order.updateOne({}, { total: 5 }).paginate();

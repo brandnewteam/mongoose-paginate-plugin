@@ -524,6 +524,33 @@ describe('integration: Model.paginate and Query.prototype.paginate against Mongo
     expect(await reversed).toEqual(['tech']);
   });
 
+  it('keeps projected fields and the last lean setting when paginating distinct', async () => {
+    const filter = { category: 'tech' };
+    const projected = Book.find(filter, { title: 1 }).lean().distinct('category');
+    const plain = await projected.paginate({ sort: { pages: 1 }, limit: 1 });
+    expect(plain.totalDocs).toBe(15);
+    expect(plain.docs[0]?.title).toBe('book 01');
+    expect(plain.docs[0]).not.toHaveProperty('pages');
+    expect(plain.docs[0]).not.toHaveProperty('save');
+
+    const restored = projected.lean(false);
+    const hydrated = await restored.paginate({ limit: 1 });
+    expect(hydrated.docs[0]).toBeInstanceOf(Book);
+    expect(hydrated.docs[0]?.save).toBeTypeOf('function');
+    expect(hydrated.docs[0]?.toObject()).not.toHaveProperty('pages');
+    expect(await restored).toEqual(['tech']);
+
+    for (const lean of [true, false]) {
+      const query = Book.find(filter).select<Pick<IBook, 'title'>>('title')
+        .lean().lean(false).distinct('category').lean(lean);
+      const { docs } = await query.paginate({ limit: 1 });
+      expect(docs[0]?.title).toBeTruthy();
+      expect('save' in docs[0]!).toBe(!lean);
+      expect((await query.paginate({ lean: false, limit: 1 })).docs[0]).toBeInstanceOf(Book);
+      expect(await query).toEqual(['tech']);
+    }
+  });
+
   it('uses only the filter of count and write operations without executing them', async () => {
     const filter = { pages: 110 };
     const count = await Book.countDocuments(filter).paginate();

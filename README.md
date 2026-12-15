@@ -88,7 +88,9 @@ The helper also preserves an explicit `.lean<T>()` shape on document queries whe
 
 After `.distinct('code')`, `paginate()` returns matching documents, including those with duplicate codes. Await the original query directly to get the unique codes. Likewise, paginating a count or write query returns matching documents without executing the original operation.
 
-When combining a typed projection with `distinct()` or switching lean mode more than once, set the final mode in `paginate({ lean: true })` or `paginate({ lean: false })`. Mongoose's query type can lose the last lean setting in these chains.
+The last `.lean()` setting applies even across `distinct()`. For example, `Order.find().lean().distinct('code').lean(false).paginate()` returns hydrated orders. An explicit `lean` option passed to `paginate()` still takes precedence.
+
+Pagination preserves the fields in a typed projection. Use `.select<Pick<IOrder, 'code'>>('code')` for a projection that works across Mongoose 8 and 9. Inference from the projection argument to `find()` depends on the installed Mongoose version.
 
 TypeScript can reference `mongoose-paginate-plugin/types` in emitted declarations for exported queries. This entry point is for types only. Import the plugin from `mongoose-paginate-plugin`.
 

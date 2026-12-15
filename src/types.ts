@@ -153,12 +153,11 @@ type QueryPaginatePromise<TQuery, TDoc> = PaginatePromise<0 extends 1 & TQuery ?
 
 type SameType<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 
-// Mongoose 8.0 needs the helper and operation parameters to infer RawDocType.
-// Newer versions infer the document types more precisely in isolation.
-type QueryParts<Q> = Q extends Query<any, any, infer Helpers, infer Raw8, infer Op>
-  ? Q extends Query<any, infer Doc, any, infer Raw, any>
-    ? { doc: Doc; helpers: Helpers; raw: unknown extends Raw ? Raw8 : Raw; op: Op }
-    : never
+// Infer through a single native method so our overloads cannot contribute
+// conflicting types. orFail forwards the operation, helpers and projection
+// on both majors, including Mongoose 9's separate lean result parameter.
+type QueryParts<Q> = Q extends Pick<Query<unknown, infer Doc, infer Helpers, infer Raw, infer Op>, 'orFail'>
+  ? { doc: Doc; helpers: Helpers; raw: Raw; op: Op }
   : never;
 
 // Pagination runs a separate find. Remember the input to transform() in the
@@ -176,10 +175,12 @@ type QueryResult<Q> = Q extends TransformInput<infer Input, infer Output>
     : Awaited<Q>
   : Awaited<Q>;
 
-type QueryWithResult<Q, Result, Extra = {}> = QueryWithHelpers<
+// Put the helper overloads first. Recent Mongoose versions type lean(false)
+// as DocType even on distinct and forward the old helpers unchanged.
+type QueryWithResult<Q, Result, Extra = {}, Helpers = UpdatedHelpers<Q, Extra>> = Helpers & Query<
   Result,
   QueryParts<Q>['doc'],
-  QueryParts<Q>['helpers'] & Extra,
+  Helpers,
   QueryParts<Q>['raw'],
   QueryParts<Q>['op']
 >;
@@ -190,6 +191,16 @@ declare const queryLean: unique symbol;
 export interface QueryLean<Flag extends boolean> {
   [queryLean]: () => Flag;
 }
+
+// Remove just the previous flag. A mapped type like Omit would also bind
+// polymorphic `this` in the remaining helpers (including transform<T>).
+type WithoutLean<H> = H extends QueryLean<infer Flag>
+  ? H extends infer Rest & QueryLean<Flag> ? Rest : H
+  : H;
+
+type UpdatedHelpers<Q, Extra> = Extra extends QueryLean<boolean>
+  ? WithoutLean<QueryParts<Q>['helpers']> & Extra
+  : QueryParts<Q>['helpers'] & Extra;
 
 // The raw type alone cannot reproduce a projected query's native lean result.
 // Let Mongoose resolve its own overloads for these specialized document shapes.
@@ -205,11 +216,11 @@ type NativeLeanResult<Q> = GetLeanResultType<
 
 // Instantiate Mongoose's own lean<T> on a query carrying the flag. This keeps
 // the version-specific result parameters, including Mongoose 9's lean projection.
-type ExplicitLeanQuery<Q, T> = ReturnType<(
+type ExplicitLeanQuery<Q, T, Helpers = UpdatedHelpers<Q, QueryLean<true>>> = Helpers & ReturnType<(
   query: Query<
     Awaited<Q>,
     QueryParts<Q>['doc'],
-    QueryParts<Q>['helpers'] & QueryLean<true>,
+    Helpers,
     QueryParts<Q>['raw'],
     QueryParts<Q>['op']
   >,
@@ -235,6 +246,30 @@ type DocumentResult<Op, Result> = Op extends 'find' | 'findOne'
 // orFail() removes null from a single-document query without changing lean.
 type QueryDocType<Q, Item = QueryItem<DocumentResult<QueryParts<Q>['op'], QueryResult<Q>>>> =
   [Item] extends [never] ? unknown : Item;
+
+// A native method such as orFail() can put Mongoose's lean(false) ahead of
+// the helper again. That overload restores the query's exact DocType, even
+// for an operation that normally returns a count or distinct field values.
+type InferredLean<Q, Doc = QueryDocType<Q>> = unknown extends Doc
+  ? SameType<QueryItem<QueryResult<Q>>, QueryParts<Q>['doc']> extends true
+    ? false
+    : Q extends QueryLean<infer Flag> ? Flag : false
+  : Doc extends Omit<Document, '_id'> ? false : true;
+
+// Earlier Mongoose 8 versions only accept the field and filter.
+type DistinctArgs<T> = Parameters<Query<unknown, T, {}, T>['distinct']>;
+type DistinctOptions<Args> = '2' extends keyof Args ? Args['2'] : never;
+
+// Capture the mode before distinct replaces the documents with field values.
+// Mongoose still infers the native array element, including for nested paths.
+type DistinctQuery<
+  Q,
+  Key extends string,
+  Value,
+  Helpers = UpdatedHelpers<Q, QueryLean<InferredLean<Q>>>,
+> = Helpers & ReturnType<(
+  query: Query<Awaited<Q>, QueryParts<Q>['doc'], Helpers, QueryParts<Q>['raw'], QueryParts<Q>['op']>,
+) => ReturnType<typeof query.distinct<Key, Value>>>;
 
 // Paths that populate<Paths>() typed: the ones that no longer match the schema's raw type.
 // Keys Mongoose adds to the raw type itself (`_id`, `__v`) are checked against the hydrated document.
@@ -276,6 +311,17 @@ type PlainRef<T> = T extends Document<any, any, infer Raw>
 
 type PlainPaths<Paths> = { [K in keyof Paths]: PlainRef<Paths[K]> };
 
+// A field is excluded only if it is absent from every inferred shape.
+// In particular, a lean<T>() override alone is not a database projection.
+type Fields<T> = T extends unknown ? keyof T : never;
+type Projected<
+  Q,
+  Raw,
+  Result,
+  Shape = QueryParts<Q>['raw'],
+  Missing extends PropertyKey = unknown extends Shape ? never : Exclude<keyof Raw, Fields<Shape>>,
+> = [Missing] extends [never] ? Result : Omit<Result, Missing>;
+
 /**
  * Hydrated document for a query. A hydrated query keeps its own (possibly populated) type;
  * a lean one is rebuilt from the model's hydrated type plus the paths typed by populate.
@@ -288,7 +334,7 @@ type HydratedQueryDocType<
 > = QueryDocType<Q> extends Document<any>
   ? QueryDocType<Q>
   // A populate registered after lean() can already carry its own lean option.
-  : WithPopulatedPaths<Hydrated, Paths | PlainPaths<Paths>>;
+  : Projected<Q, Raw, WithPopulatedPaths<Hydrated, Paths | PlainPaths<Paths>>>;
 
 /**
  * Plain document for a query. A lean query keeps its own shape (`lean<T>()`, populated paths);
@@ -296,12 +342,12 @@ type HydratedQueryDocType<
  */
 type LeanQueryDocType<Q, Raw, Hydrated, Doc = QueryDocType<Q>> = WithPopulatedPaths<
   unknown extends Doc
-    ? LeanPaginateDocument<Raw>
-    : Doc extends Document<any> ? LeanPaginateDocument<Raw> : Doc & LeanId<Doc>,
+    ? Projected<Q, Raw, LeanPaginateDocument<Raw>>
+    : Doc extends Document<any> ? Projected<Q, Raw, LeanPaginateDocument<Raw>> : Doc & LeanId<Doc>,
   PlainPaths<QueryPopulatedPaths<Q, Raw, Hydrated>>
 >;
 
-type FallbackDoc<Q, Raw, Hydrated, Lean = Q extends QueryLean<infer Flag> ? Flag : false> =
+type FallbackDoc<Q, Raw, Hydrated, Lean = InferredLean<Q>> =
   Lean extends true ? LeanQueryDocType<Q, Raw, Hydrated> : HydratedQueryDocType<Q, Raw, Hydrated>;
 
 type InheritedDoc<Q, Raw, Hydrated, Doc = QueryDocType<Q>> = unknown extends Doc
@@ -346,6 +392,14 @@ export interface PaginateQueryHelpers<
     fn: (docs: Awaited<Q>) => Mapped,
     _?: null,
   ): QueryWithResult<Q, Mapped, TransformInput<QueryResult<Q>, Mapped>>;
+
+  distinct<Key extends string, Value = unknown, Q extends AnyQuery = Extract<this, AnyQuery>>(
+    this: Q,
+    field: Key,
+    filter?: PaginateFilter<TRawDocType> | DistinctArgs<TRawDocType>[1],
+    options?: DistinctOptions<DistinctArgs<TRawDocType>>,
+    _?: null,
+  ): DistinctQuery<Q, Key, Value>;
 
   // Prefer the native result over one inferred from an assignment context.
   lean<Q extends AnyQuery>(
