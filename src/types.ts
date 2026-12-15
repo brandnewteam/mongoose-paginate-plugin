@@ -153,11 +153,22 @@ type QueryPaginatePromise<TQuery, TDoc> = PaginatePromise<0 extends 1 & TQuery ?
 
 type SameType<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 
+// Inside generic code (a repository over PaginateModel<T>) a conditional type
+// on the document stays deferred, and a deferred type has no usable members.
+// Two identical types still compare as such there. Identity, unlike mutual
+// assignability, also tells `any` apart from the types it is assignable to.
+type Identical<A, B> = (<G>() => G extends A ? 1 : 2) extends <G>() => G extends B ? 1 : 2 ? true : false;
+
 // Infer through a single native method so our overloads cannot contribute
 // conflicting types. orFail forwards the operation, helpers and projection
 // on both majors, including Mongoose 9's separate lean result parameter.
-type QueryParts<Q> = Q extends Pick<Query<unknown, infer Doc, infer Helpers, infer Raw, infer Op>, 'orFail'>
-  ? { doc: Doc; helpers: Helpers; raw: Raw; op: Op }
+// The sixth parameter carries the instance methods and virtuals that
+// Mongoose 8's populate<Paths>() needs to rebuild hydrated documents.
+type QueryParts<Q> = Q extends Pick<
+  Query<unknown, infer Doc, infer Helpers, infer Raw, infer Op, infer Overrides>,
+  'orFail'
+>
+  ? { doc: Doc; helpers: Helpers; raw: Raw; op: Op; overrides: Overrides }
   : never;
 
 // Pagination runs a separate find. Remember the input to transform() in the
@@ -182,7 +193,8 @@ type QueryWithResult<Q, Result, Extra = {}, Helpers = UpdatedHelpers<Q, Extra>> 
   QueryParts<Q>['doc'],
   Helpers,
   QueryParts<Q>['raw'],
-  QueryParts<Q>['op']
+  QueryParts<Q>['op'],
+  QueryParts<Q>['overrides']
 >;
 
 // A list of distinct values or a write receipt carries no hydration information.
@@ -204,8 +216,12 @@ type UpdatedHelpers<Q, Extra> = Extra extends QueryLean<boolean>
 
 // The raw type alone cannot reproduce a projected query's native lean result.
 // Let Mongoose resolve its own overloads for these specialized document shapes.
+// A find that still returns its own documents is recognized as a whole, which
+// also resolves in generic code where the key comparison would be deferred.
 type UnprojectedQuery<Q> = QueryParts<Q>['op'] extends QueryOpThatReturnsDocument
-  ? keyof QueryParts<Q>['doc'] extends keyof QueryDocType<Q> ? Q : never
+  ? (unknown extends Awaited<Q> ? false : Identical<Awaited<Q>, QueryParts<Q>['doc'][]>) extends true
+    ? Q
+    : keyof QueryParts<Q>['doc'] extends keyof QueryDocType<Q> ? Q : never
   : Q;
 
 type NativeLeanResult<Q> = GetLeanResultType<
@@ -222,7 +238,8 @@ type ExplicitLeanQuery<Q, T, Helpers = UpdatedHelpers<Q, QueryLean<true>>> = Hel
     QueryParts<Q>['doc'],
     Helpers,
     QueryParts<Q>['raw'],
-    QueryParts<Q>['op']
+    QueryParts<Q>['op'],
+    QueryParts<Q>['overrides']
   >,
 ) => ReturnType<typeof query.lean<T>>>;
 
@@ -268,7 +285,14 @@ type DistinctQuery<
   Value,
   Helpers = UpdatedHelpers<Q, QueryLean<InferredLean<Q>>>,
 > = Helpers & ReturnType<(
-  query: Query<Awaited<Q>, QueryParts<Q>['doc'], Helpers, QueryParts<Q>['raw'], QueryParts<Q>['op']>,
+  query: Query<
+    Awaited<Q>,
+    QueryParts<Q>['doc'],
+    Helpers,
+    QueryParts<Q>['raw'],
+    QueryParts<Q>['op'],
+    QueryParts<Q>['overrides']
+  >,
 ) => ReturnType<typeof query.distinct<Key, Value>>>;
 
 // Paths that populate<Paths>() typed: the ones that no longer match the schema's raw type.
@@ -322,6 +346,34 @@ type Projected<
   Missing extends PropertyKey = unknown extends Shape ? never : Exclude<keyof Raw, Fields<Shape>>,
 > = [Missing] extends [never] ? Result : Omit<Result, Missing>;
 
+// The raw type of a query the model has just created, before populate or a
+// projection narrows it. estimatedDocumentCount has one non-generic signature
+// that carries the same type as find() on both majors.
+type ModelRaw<Raw, Hydrated> = QueryParts<
+  ReturnType<Model<Raw, {}, {}, {}, Hydrated>['estimatedDocumentCount']>
+>['raw'];
+
+// Recognize the queries that return the model's own documents, hydrated or
+// lean, so those can be answered without inspecting the document type.
+// In generic code only a match resolves, a mismatch stays deferred. The flag
+// set by lean() is not generic, so it picks the comparison that can match.
+type OwnDocs<
+  Q,
+  Raw,
+  Hydrated,
+  QueryRaw = QueryParts<Q>['raw'],
+  Result = QueryResult<Q>,
+  LeanRows = GetLeanResultType<QueryRaw, Hydrated[], 'find'>,
+> = (Identical<QueryRaw, ModelRaw<Raw, Hydrated>> extends true ? true : Identical<QueryRaw, Raw>) extends true
+  ? Q extends QueryLean<true>
+    ? Identical<Result, LeanRows> extends true ? 'lean' : 'other'
+    : Identical<Result, Hydrated[]> extends true
+      ? 'hydrated'
+      : Identical<Result, LeanRows> extends true ? 'lean' : 'other'
+  : 'other';
+
+type OwnLeanDoc<Q> = QueryResult<Q> extends (infer Doc)[] ? Doc & LeanId<Doc> : never;
+
 /**
  * Hydrated document for a query. A hydrated query keeps its own (possibly populated) type;
  * a lean one is rebuilt from the model's hydrated type plus the paths typed by populate.
@@ -331,28 +383,50 @@ type HydratedQueryDocType<
   Raw,
   Hydrated,
   Paths = QueryPopulatedPaths<Q, Raw, Hydrated>,
-> = QueryDocType<Q> extends Document<any>
-  ? QueryDocType<Q>
-  // A populate registered after lean() can already carry its own lean option.
-  : Projected<Q, Raw, WithPopulatedPaths<Hydrated, Paths | PlainPaths<Paths>>>;
+> = OwnDocs<Q, Raw, Hydrated> extends 'hydrated' | 'lean'
+  ? Hydrated
+  : QueryDocType<Q> extends Document<any>
+    ? QueryDocType<Q>
+    // A populate registered after lean() can already carry its own lean option.
+    : Projected<Q, Raw, WithPopulatedPaths<Hydrated, Paths | PlainPaths<Paths>>>;
 
 /**
  * Plain document for a query. A lean query keeps its own shape (`lean<T>()`, populated paths);
  * a hydrated one becomes the plain form of the raw type plus the paths typed by populate.
  */
-type LeanQueryDocType<Q, Raw, Hydrated, Doc = QueryDocType<Q>> = WithPopulatedPaths<
-  unknown extends Doc
-    ? Projected<Q, Raw, LeanPaginateDocument<Raw>>
-    : Doc extends Document<any> ? Projected<Q, Raw, LeanPaginateDocument<Raw>> : Doc & LeanId<Doc>,
-  PlainPaths<QueryPopulatedPaths<Q, Raw, Hydrated>>
->;
+type LeanQueryDocType<
+  Q,
+  Raw,
+  Hydrated,
+  Doc = QueryDocType<Q>,
+  Own = OwnDocs<Q, Raw, Hydrated>,
+> = Own extends 'hydrated'
+  ? LeanPaginateDocument<Raw>
+  : Own extends 'lean'
+    ? OwnLeanDoc<Q>
+    : WithPopulatedPaths<
+        unknown extends Doc
+          ? Projected<Q, Raw, LeanPaginateDocument<Raw>>
+          : Doc extends Document<any> ? Projected<Q, Raw, LeanPaginateDocument<Raw>> : Doc & LeanId<Doc>,
+        PlainPaths<QueryPopulatedPaths<Q, Raw, Hydrated>>
+      >;
 
 type FallbackDoc<Q, Raw, Hydrated, Lean = InferredLean<Q>> =
   Lean extends true ? LeanQueryDocType<Q, Raw, Hydrated> : HydratedQueryDocType<Q, Raw, Hydrated>;
 
-type InheritedDoc<Q, Raw, Hydrated, Doc = QueryDocType<Q>> = unknown extends Doc
-  ? FallbackDoc<Q, Raw, Hydrated>
-  : Doc extends Document<any> ? Doc : LeanQueryDocType<Q, Raw, Hydrated, Doc>;
+type InheritedDoc<
+  Q,
+  Raw,
+  Hydrated,
+  Doc = QueryDocType<Q>,
+  Own = OwnDocs<Q, Raw, Hydrated>,
+> = Own extends 'hydrated'
+  ? Hydrated
+  : Own extends 'lean'
+    ? OwnLeanDoc<Q>
+    : unknown extends Doc
+      ? FallbackDoc<Q, Raw, Hydrated>
+      : Doc extends Document<any> ? Doc : LeanQueryDocType<Q, Raw, Hydrated, Doc>;
 
 type DynamicDoc<Q, Raw, Hydrated> =
   | HydratedQueryDocType<Q, Raw, Hydrated>
@@ -370,13 +444,19 @@ type WithoutPopulation<Doc, Raw, Hydrated, Keys extends PropertyKey> = [Keys] ex
     ? Hydrated
     : Omit<Doc, Keys> & Pick<Raw, Extract<Keys, keyof Raw>>;
 
-type ReplacedPopulation<Q, Raw, Hydrated, Lean> = WithoutPopulation<
-  Lean extends undefined ? InheritedDoc<Q, Raw, Hydrated>
-    : Lean extends false ? Hydrated : LeanQueryDocType<Q, Raw, Hydrated>,
-  Raw,
-  Hydrated,
-  keyof QueryPopulatedPaths<Q, Raw, Hydrated>
->;
+type PerCallDoc<Q, Raw, Hydrated, Lean> = Lean extends undefined
+  ? InheritedDoc<Q, Raw, Hydrated>
+  : Lean extends false ? Hydrated : LeanQueryDocType<Q, Raw, Hydrated>;
+
+type ReplacedPopulation<Q, Raw, Hydrated, Lean> = OwnDocs<Q, Raw, Hydrated> extends 'hydrated' | 'lean'
+  // The model's own query has no populated paths to take back.
+  ? PerCallDoc<Q, Raw, Hydrated, Lean>
+  : WithoutPopulation<
+      PerCallDoc<Q, Raw, Hydrated, Lean>,
+      Raw,
+      Hydrated,
+      keyof QueryPopulatedPaths<Q, Raw, Hydrated>
+    >;
 
 /**
  * Schema query helpers registered by the plugin (`schema.query.paginate`).

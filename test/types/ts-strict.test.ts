@@ -654,3 +654,96 @@ async function verifyPopulatedDocuments(lean: boolean) {
 }
 
 void verifyPopulatedDocuments;
+
+// Generic code only knows the model through a type parameter. The model's own
+// queries must still resolve to usable documents there.
+class Repository<T extends { code: string }, TMethods = {}> {
+  constructor(private readonly model: PaginateModel<T, {}, TMethods>) {}
+
+  async hydrated(): Promise<PaginateResult<PaginateHydratedDocument<T, {}, TMethods>>> {
+    return this.model.find().sort({ _id: 1 }).paginate({ limit: 5 });
+  }
+
+  async plain(): Promise<PaginateResult<LeanPaginateDocument<T>>> {
+    return this.model.find().paginate({ lean: true });
+  }
+
+  async restored(): Promise<PaginateResult<PaginateHydratedDocument<T, {}, TMethods>>> {
+    return this.model.find().lean().paginate({ lean: false });
+  }
+
+  async fromStatic(): Promise<PaginateResult<PaginateHydratedDocument<T, {}, TMethods>>> {
+    return this.model.paginate();
+  }
+
+  async inspect(lean: boolean) {
+    const page = await this.model.find().paginate();
+    for (const doc of page.docs) {
+      doc.code.toUpperCase();
+      doc._id;
+      await doc.save();
+    }
+    const replaced = await this.model.find().paginate({ populate: 'customer' });
+    await replaced.docs[0]?.save();
+
+    const rows = await this.model.find().lean().paginate();
+    rows.docs[0]?.code.toUpperCase();
+    rows.docs[0]?._id;
+    // @ts-expect-error a lean page stays plain in generic code
+    rows.docs[0]?.save();
+    const perCall = await this.model.find().paginate({ lean: true });
+    perCall.docs[0]?.code.toUpperCase();
+    // @ts-expect-error the per-call option returns plain objects
+    perCall.docs[0]?.save();
+
+    const dynamic = await this.model.find().paginate({ lean });
+    for (const doc of dynamic.docs) {
+      doc.code.toUpperCase();
+      // @ts-expect-error the flag is only known at runtime
+      doc.save();
+      if ('save' in doc) await doc.save();
+    }
+  }
+}
+
+async function verifyGenericRepository() {
+  const repository = new Repository<IOrder, IOrderMethods>(Order);
+  const hydrated = await repository.hydrated();
+  hydrated.docs[0]?.formattedTotal();
+  const plain = await repository.plain();
+  plain.docs[0]?.code.toUpperCase();
+  // @ts-expect-error the repository returns plain objects
+  plain.docs[0]?.save();
+}
+
+void verifyGenericRepository;
+
+// Mongoose 8 rebuilds populated documents from the query's own type
+// parameters, so a query returned by lean(), distinct() or transform() has
+// to keep the instance methods for a later populate<Paths>().
+async function verifyMethodsAfterPopulate(lean: boolean) {
+  type Populated = { customer: { name: string } };
+
+  const toggled = await Order.find().lean().lean(false).populate<Populated>('customer');
+  toggled[0]?.formattedTotal();
+  toggled[0]?.customer.name.toUpperCase();
+  const filtered = await Order.find()
+    .transform(rows => rows.filter(row => row.code))
+    .populate<Populated>('customer');
+  filtered[0]?.formattedTotal();
+  const afterDistinct = await Order.find().distinct('code').find().populate<Populated>('customer');
+  afterDistinct[0]?.formattedTotal();
+
+  const page = await Order.find().lean().lean(false).populate<Populated>('customer').paginate();
+  page.docs[0]?.formattedTotal();
+  page.docs[0]?.customer.name.toUpperCase();
+  const dynamic = await Order.find().lean(lean).populate<Populated>('customer').paginate();
+  for (const doc of dynamic.docs) {
+    doc.customer.name.toUpperCase();
+    // @ts-expect-error the query may be lean
+    doc.formattedTotal();
+    if ('save' in doc) doc.formattedTotal();
+  }
+}
+
+void verifyMethodsAfterPopulate;

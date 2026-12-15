@@ -6,7 +6,7 @@ Designed as a replacement for `mongoose-paginate-v2`: the same `Model.paginate(q
 
 ## Features
 
-- **Mongoose 8 & 9 compatible** (`peerDependencies: "^8.0.0 || ^9.0.0"`), tested against both majors (`FilterQuery` in v8 and `QueryFilter` in v9, plus async pre-hooks without `next`).
+- **Mongoose 8 & 9 compatible** (`peerDependencies: "^8.4.0 || ^9.0.0"`), tested against both majors (`FilterQuery` in v8 and `QueryFilter` in v9, plus async pre-hooks without `next`).
 - **Dual ESM + CJS** (`import` and `require()` both return the callable plugin directly) with `.d.ts` and `.d.cts` declarations verified via `publint` and `@arethetypeswrong/cli`.
 - **Zero module augmentation**: all types (`PaginateModel`, `PaginateOptions`, `PaginateResult`, `PaginateQueryHelpers`, `CustomLabels`, `PaginateFilter`) are exported directly from `mongoose-paginate-plugin`.
 - **Promise-only API**: registers `Model.paginate(query?, options?)` and schema-scoped query helper `Model.find(...).paginate(options?)` (`schema.query.paginate`).
@@ -16,7 +16,7 @@ Designed as a replacement for `mongoose-paginate-v2`: the same `Model.paginate(q
 ## Requirements
 
 - Node.js `>= 20.19.0`
-- Mongoose `^8.0.0 || ^9.0.0`
+- Mongoose `^8.4.0 || ^9.0.0`
 
 ## Installation
 
