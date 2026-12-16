@@ -598,5 +598,35 @@ async function leanValues(options: boolean | Record<string, unknown>, optional?:
   withModel.docs[0]?.format();
 }
 
+// Exported so that the `declaration` option of this project serializes the
+// return types, as a library or a composite project does. A projected
+// hydrated document has to be written as a reference through `/types`.
+// Written out member by member it exceeds what TypeScript can emit (TS7056).
+export function declaredPages(page: number) {
+  return {
+    included: Shipments.paginate({}, { select: 'code total', page }),
+    excluded: Shipments.paginate({}, { projection: { secret: 0 } }),
+    nested: Shipments.find().paginate({ select: 'address.city code' }),
+    chained: Shipments.find({ code: 'x' }).sort('code').paginate({ page, limit: 10, select: '-secret' }),
+    fromOptions: Shipments.find().setOptions({ projection: { code: 1, _id: 0 } }).paginate(),
+    plain: Shipments.find().paginate({ select: 'code', lean: true }),
+  };
+}
+
+export function declaredQueries() {
+  return {
+    included: Shipments.find({}, { code: 1, _id: 0 }),
+    single: Shipments.findOne({ code: 'x' }, { secret: 0, _id: 0 }),
+  };
+}
+
+export class DeclaredRepository<T extends { code: string }> {
+  constructor(private readonly model: PaginateModel<T>) {}
+
+  list(page: number) {
+    return this.model.find().paginate({ page, select: 'code' });
+  }
+}
+
 void [projection, replacement, transformations, operations, distinctOptions, repository, executionOptions];
 void [reassignment, changedMode, projectionForms, looseModels, leanValues];

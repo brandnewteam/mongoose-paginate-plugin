@@ -400,11 +400,18 @@ type Subpaths<Paths, K> = K extends string ? Paths extends `${K}.${infer Tail}` 
 type Nested<Doc, Paths, Include extends boolean> =
   [Paths] extends [never] ? Doc
   : Doc extends readonly unknown[] ? { [I in keyof Doc]: Nested<Doc[I], Paths, Include> }
-  : Doc extends object ? {
-      [K in keyof Doc as Include extends true ? K extends TopKey<Paths> ? K : never
-        : K extends Paths ? never : K]: Nested<Doc[K], Subpaths<Paths, K>, Include>
-    }
+  : Doc extends object ? NestedFields<Doc, Paths, Include>
   : Doc;
+
+// A projected document has to keep a name that consumers can refer to. When
+// they emit declarations for an exported query or page, TypeScript writes
+// `NestedFields<...>` or `IncludedFields<...>` through the `/types` entry
+// point. An anonymous or unexported type is written out member by member
+// instead, and a hydrated document is too large for that (TS7056).
+export type NestedFields<Doc, Paths, Include extends boolean> = {
+  [K in keyof Doc as Include extends true ? K extends TopKey<Paths> ? K : never
+    : K extends Paths ? never : K]: Nested<Doc[K], Subpaths<Paths, K>, Include>
+};
 
 type PickFields<Doc, K> = Pick<Doc, K & keyof Doc>;
 type Project<Doc, Missing extends PropertyKey> = [Missing] extends [never] ? Doc
@@ -412,7 +419,7 @@ type Project<Doc, Missing extends PropertyKey> = [Missing] extends [never] ? Doc
 
 // Pick the known fields directly. Computing only the complement of keyof T
 // would hide these fields and Mongoose methods inside a generic repository.
-type Included<Doc, Raw, Keys extends PropertyKey, Excluded extends PropertyKey, Optional extends PropertyKey,
+export type IncludedFields<Doc, Raw, Keys extends PropertyKey, Excluded extends PropertyKey, Optional extends PropertyKey,
   Paths = Extract<Keys, `${string}.${string}`>,
 > =
   PickFields<Doc, DirectKey<Keys> | Exclude<'_id', Excluded>> &
@@ -429,7 +436,7 @@ type ProjectFields<Doc, Raw, P,
   : [In] extends [never]
     ? [Unknown] extends [never] ? Nested<Doc, Out, false>
       : Nested<Omit<Doc, keyof Raw> & Partial<PickFields<Doc, keyof Raw>>, Out, false>
-    : Included<Doc, Raw, In | ObjectKeys<P, 'operator'>, Out, TopKey<Unknown | ObjectKeys<P, 'force'>>>;
+    : IncludedFields<Doc, Raw, In | ObjectKeys<P, 'operator'>, Out, TopKey<Unknown | ObjectKeys<P, 'force'>>>;
 
 // Distribute both a conditional selection and a possible lean/hydrated
 // union. Wait for the projection before trying to infer the result.
