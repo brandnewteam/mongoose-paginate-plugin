@@ -555,8 +555,23 @@ type FindResult<Q, Doc, Op = QueryParts<Q>['op'], Result = QueryResult<Q>> =
 // still have a common inferred return signature after declaration emit.
 declare const queryModel: unique symbol;
 type QueryModel<Q extends QueryInput> = NonNullable<QueryParts<Q>['helpers'][typeof queryModel]>;
-type InferredQueryRow<Q extends QueryInput, O> =
-  QueryRow<Q, QueryModel<Q>['raw'], ReturnType<QueryModel<Q>['doc']>, O>;
+
+// Keep a named row in emitted declarations while the options or selection
+// are generic. Expanding the unresolved projection hits TS5088 and TS7056.
+// The tuple only defers evaluation. Keep Projection<O> itself in the result:
+// inferring a fresh P loses exclusions inside a generic function's body.
+export type ModelPageRow<Raw, Hydrated, O> = [Projection<O>] extends [unknown]
+  ? ApplyProjection<Row<Raw, Hydrated, PageMode<O>>, Raw, Projection<O>>
+  : never;
+
+// Pass only the model and query state to the deferred row. Capturing the
+// receiver would expose the producer's version of QueryWithHelpers.
+type InferredQueryRow<Q extends QueryInput, O> = QueryPageRow<
+  QueryModel<Q>['raw'], ReturnType<QueryModel<Q>['doc']>, O, QueryParts<Q>['raw'], Mode<Q>, State<Q>
+>;
+export type QueryPageRow<Raw, Hydrated, O, Shape, Flag, S> = [Projection<O>] extends [unknown]
+  ? QueryRow<QueryInfo<unknown, Hydrated, {}, Shape> & { [queryState]: S }, Raw, Hydrated, O, PageMode<O, Flag>>
+  : never;
 
 type NativeLeanResult<
   Q extends QueryInput,
@@ -1051,9 +1066,7 @@ export interface PaginateModel<
   >(
     query: Filter,
     options: O,
-  ): PaginatePromise<ApplyProjection<
-    Row<TRawDocType, THydratedDocumentType, PageMode<O>>, TRawDocType, Projection<O>
-  >>;
+  ): PaginatePromise<ModelPageRow<TRawDocType, THydratedDocumentType, O>>;
 
   // As on the query helper, only explicit type arguments should override inference.
   paginate<TResult>(

@@ -34,6 +34,7 @@ npm install mongoose-paginate-plugin
 import mongoose, { Schema, type Types } from 'mongoose';
 import paginate, {
   type PaginateModel,
+  type PaginateOptions,
   type PaginateQueryHelpers,
 } from 'mongoose-paginate-plugin';
 
@@ -84,6 +85,8 @@ When `lean` is only known at runtime, either in the options or in `.lean(value)`
 
 The per-call `lean` option takes precedence over the chained query's setting, including `.setOptions({ lean })`. Both take precedence over `options.lean`. An omitted or `undefined` value preserves the preceding setting. In the absence of a known setting, TypeScript assumes hydrated documents. If global or schema defaults enable lean mode, pass `lean` explicitly to keep the types in sync.
 
+On a native `Model<T, PaginateQueryHelpers<T>>`, some Mongoose versions give `find()` and `find().lean(false)` identical types. If you also pass `options: { lean: true }` to `paginate()`, TypeScript can infer plain objects even though the chained `false` returns hydrated documents. Use `PaginateModel<T>` or pass `lean: false` at the top level of the pagination options.
+
 The query helper preserves paths typed with `.populate<Paths>()`. A populated reference can have its own lean setting. For example, `.lean().populate('customer').lean(false)` returns a hydrated parent with a plain customer. Passing `populate` to `paginate()` replaces the chained list. Literal paths requested again retain their declared types. Pass `populate: []` to clear all paths. If the list is only known at runtime, narrow a reference before using its populated fields.
 
 The helper also preserves an explicit `.lean<T>()` shape on document queries when lean stays enabled. Pagination runs a new `find`, so `.transform()` and `.orFail()` only affect the original query.
@@ -123,6 +126,16 @@ Pagination preserves typed selections and literal projections passed to `.setOpt
 ### Exporting pages and queries from a library
 
 TypeScript can infer the return type of `() => Order.paginate()` or `() => Order.paginate({}, { select: 'code' })` and emit declarations that use the consumer's Mongoose types. Pages and queries tracked by the plugin may reference `mongoose-paginate-plugin/types`. This entry point is available only for type imports. Import the plugin from `mongoose-paginate-plugin`.
+
+For an exported wrapper, a `const` type parameter preserves the caller's literal `lean` and `select` values. Default it to `{}` so `listOrders()` infers hydrated documents. Without that default, TypeScript falls back to the constraint when the argument is omitted, which also allows lean results.
+
+```ts
+type ListOptions = PaginateOptions<IOrder> & { customLabels?: never };
+
+export function listOrders<const O extends ListOptions = {}>(options?: O) {
+  return Order.paginate({}, Object.assign({ limit: 10 }, options));
+}
+```
 
 If your repository takes a generic schema `T`, Mongoose 8.7.2 and 8.8.4 can lose the type of a selected field such as `code: string` after `lean()`. Read the field after supplying a concrete schema. On Mongoose 8.24.14, exporting a generic function that returns a projected lean page can also exceed TypeScript's declaration size limit (TS7056). In that case, keep the generic helper internal and export a function that calls it with a concrete model.
 
