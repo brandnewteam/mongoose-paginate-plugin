@@ -713,6 +713,22 @@ class Repository<T extends { code: string }, TMethods = {}> {
       if ('save' in doc) await doc.save();
     }
   }
+
+  listed() {
+    return this.model.find().select<Pick<T, 'code'>>(['code']).lean();
+  }
+
+  withoutId() {
+    return this.model.find().select<Pick<T, 'code'>>(['code', '-_id']).lean();
+  }
+
+  dynamic(fields: string[]) {
+    return this.model.find().select<Pick<T, 'code'>>(fields).lean();
+  }
+
+  either(hideId: boolean) {
+    return this.model.find().select<Pick<T, 'code'>>(hideId ? ['code', '-_id'] : ['code']).lean();
+  }
 }
 
 async function verifyGenericRepository() {
@@ -723,9 +739,62 @@ async function verifyGenericRepository() {
   plain.docs[0]?.code.toUpperCase();
   // @ts-expect-error the repository returns plain objects
   plain.docs[0]?.save();
+
+  // A literal list of known fields keeps _id. Only a list that may contain
+  // '-_id' makes it optional.
+  const listed = (await repository.listed())[0];
+  listed?.code.toUpperCase();
+  listed?._id.toHexString();
+  (await repository.listed().paginate()).docs[0]?._id.toHexString();
+  const withoutId = (await repository.withoutId())[0];
+  withoutId?.code.toUpperCase();
+  // @ts-expect-error the literal excludes _id
+  withoutId?._id;
+  const dynamic = (await repository.dynamic(['code']))[0];
+  dynamic?.code.toUpperCase();
+  dynamic?._id?.toHexString();
+  // @ts-expect-error a runtime list may exclude _id
+  dynamic?._id.toHexString();
+  const either = (await repository.either(true))[0];
+  either?.code.toUpperCase();
+  either?._id?.toHexString();
+  // @ts-expect-error one branch excludes _id
+  either?._id.toHexString();
 }
 
 void verifyGenericRepository;
+
+// An index signature on the constraint lets keyof T match even '-_id'.
+// The concrete schema supplied by the caller need not have that signature.
+class IndexedRepository<T extends { code: string; [key: string]: unknown }, Methods> {
+  constructor(private readonly model: PaginateModel<T, {}, Methods>) {}
+
+  listed() {
+    return this.model.find().select<Pick<T, 'code'>>(['code']).lean();
+  }
+
+  either(hideId: boolean) {
+    return this.model.find().select<Pick<T, 'code'>>(hideId ? ['code', '-_id'] : ['code']).lean();
+  }
+}
+
+declare const indexed: IndexedRepository<{ code: string; total: number }, IOrderMethods>;
+async function checkIndexedSelection() {
+  (await indexed.listed())[0]?._id.toHexString();
+  const query = indexed.either(true);
+  const row = (await query)[0];
+  row?.code.toUpperCase();
+  row?._id?.toHexString();
+  // @ts-expect-error One branch excludes the identifier.
+  row?._id.toHexString();
+  const page = await query.paginate();
+  page.docs[0]?.code.toUpperCase();
+  page.docs[0]?._id?.toHexString();
+  // @ts-expect-error The same projection applies to the page.
+  page.docs[0]?._id.toHexString();
+}
+
+void checkIndexedSelection;
 
 // Mongoose 8 rebuilds populated documents from the query's own type
 // parameters, so a query returned by lean(), distinct() or transform() has

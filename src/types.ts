@@ -471,13 +471,21 @@ export type NestedFields<Doc, Paths, Include extends boolean> = {
 };
 
 type PickFields<Doc, K> = Pick<Doc, K & keyof Doc>;
+
+// Map over `keyof Doc` directly. Unlike Omit, this still shows the selected
+// fields of a lean document whose schema is a type parameter. The export
+// lets emitted declarations refer to the type by name (see NestedFields).
+export type OptionalId<Doc, Missing extends PropertyKey = never> =
+  { [K in keyof Doc as Exclude<K, Missing | '_id'>]: Doc[K] } &
+  { [K in keyof Doc as Extract<K, Exclude<'_id', Missing>>]?: Doc[K] };
+
 // A runtime field list may include '-_id'. Carry that uncertainty separately
 // from known exclusions so that only the identifier needs narrowing.
 type Project<Doc, Missing extends PropertyKey, HiddenId = never> =
   [Missing | HiddenId] extends [never] ? Doc
   : Doc extends unknown
     ? 'optional' extends HiddenId
-      ? Omit<Doc, Missing | '_id'> & Partial<PickFields<Doc, Exclude<'_id', Missing>>>
+      ? OptionalId<Doc, Missing>
       : Omit<Doc, Missing | Extract<HiddenId, '_id'>>
     : never;
 
@@ -605,9 +613,10 @@ type Listed<T extends string, Before extends string[] = []> = Before['length'] e
 type Excludes<Key extends string, Items extends string = string> =
   Token<`-${Key}`> | (Listed<`-${Key}`> & readonly Items[]) | { [K in Key]: 0 | false };
 
-// Match only paths that cannot be '-_id'. In particular a string index
-// signature must not turn every runtime string[] into a known field list.
-type SchemaKey<Raw> = string extends keyof Raw ? never : Extract<keyof Raw, string>;
+// Strip the string index signature one key at a time. This keeps declared
+// paths such as 'code' visible in generic constraints without treating
+// arbitrary strings (including '-_id') as known fields.
+type SchemaKey<Raw> = keyof { [K in keyof Raw as string extends K ? never : K]: Raw[K] } & string;
 type IncludedPath<Raw> = SchemaKey<Raw> | '_id' | '__v' | `+${string}` | `${SchemaKey<Raw>}.${string}`;
 type ExcludedPath<Raw> = `-${Exclude<SchemaKey<Raw>, '_id' | '__v'>}` | `-${string}.${string}`;
 

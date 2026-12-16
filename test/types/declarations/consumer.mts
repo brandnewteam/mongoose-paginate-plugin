@@ -266,5 +266,14 @@ async function checkGeneric() {
   // @ts-expect-error The generic selection is still inclusive.
   row.total;
 
-  (await repo.codes())[0].toUpperCase();
+  (await repo.codes(['code'], true))[0].toUpperCase();
+  const plain = (await library.indexedPage(true)).docs[0];
+  plain.code.toUpperCase();
+  plain._id?.toHexString();
+  // @ts-expect-error The generic selection may omit _id.
+  plain._id.toHexString();
+  // @ts-expect-error Only code was selected.
+  plain.total;
+  // @ts-expect-error A lean page has no instance methods.
+  plain.format();
 }

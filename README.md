@@ -124,6 +124,8 @@ Pagination preserves typed selections and literal projections passed to `.setOpt
 
 TypeScript can infer the return type of `() => Order.paginate()` or `() => Order.paginate({}, { select: 'code' })` and emit declarations that use the consumer's Mongoose types. Pages and queries tracked by the plugin may reference `mongoose-paginate-plugin/types`. This entry point is available only for type imports. Import the plugin from `mongoose-paginate-plugin`.
 
+If your repository takes a generic schema `T`, Mongoose 8.7.2 and 8.8.4 can lose the type of a selected field such as `code: string` after `lean()`. Read the field after supplying a concrete schema. On Mongoose 8.24.14, exporting a generic function that returns a projected lean page can also exceed TypeScript's declaration size limit (TS7056). In that case, keep the generic helper internal and export a function that calls it with a concrete model.
+
 Native Mongoose overloads can still expose version-specific types. For example, exporting `Order.findById(id)` directly can include a `QueryWithHelpers` signature with more type parameters than older releases support. If your library only needs to expose the page, exporting `() => Order.findById(id).paginate()` keeps that native query out of the declaration.
 
 The same limit applies to a query built on a native `Model<T, PaginateQueryHelpers<T>>`, even after a plugin helper such as `lean()` is called on it, because the query keeps Mongoose's own document type. Export the page instead, as in `() => Order.find().lean().paginate()`, or type the model as `PaginateModel`.

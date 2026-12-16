@@ -104,6 +104,16 @@ export const runtimeFields = Shipments.find().select<Pick<Shipment, 'code'>>(fie
 export const conditionalFields = Shipments.find().select<Pick<Shipment, 'code'>>(hideId ? ['code', '-_id'] : ['code']);
 export const literalFields = Shipments.find().select<Pick<Shipment, 'code'>>(['code', '-_id']);
 
+// Resolve the schema before exporting the page, while select() must still
+// choose its overload inside a repository with an open-ended constraint.
+function selectCodes<T extends { code: string; [key: string]: unknown }, M>(
+  model: PaginateModel<T, {}, M>, hideId: boolean,
+) {
+  return model.find().select<Pick<T, 'code'>>(hideId ? ['code', '-_id'] : ['code']).lean().paginate();
+}
+declare const Indexed: PaginateModel<{ code: string; total: number }, {}, Methods>;
+export const indexedPage = (hideId: boolean) => selectCodes(Indexed, hideId);
+
 export class Repository<T extends { code: string }, M> {
   constructor(private readonly model: PaginateModel<T, {}, M>) {}
 
@@ -114,12 +124,20 @@ export class Repository<T extends { code: string }, M> {
   // Check generic reads here on the four declaration targets. Mongoose
   // 8.7.2 and 8.8.4 lose generic scalar types even on native lean queries.
   // The shared suite also checks the rows after the schema is specified.
-  async codes() {
+  async codes(fields: string[], hideId: boolean) {
     const one = await this.model.findOne().select<Pick<T, 'code'>>('code').lean().orFail();
+    const first = await this.model.findOne().select<Pick<T, 'code'>>(['code']).lean().orFail();
     const maybe = await this.model.findOne().select<Pick<T, 'code'>>('code').lean();
     maybe?.code.toUpperCase();
     const byString = await this.model.find().select<Pick<T, 'code'>>('code').lean();
     const rows = await this.model.find().select<Pick<T, 'code'>>({ code: 1 }).lean();
-    return [one.code, byString[0].code, rows[0].code].map(code => code.toUpperCase());
+    const listed = await this.model.find().select<Pick<T, 'code'>>(['code']).lean();
+    const withoutId = await this.model.find().select<Pick<T, 'code'>>(['code', '-_id']).lean();
+    const dynamic = await this.model.find().select<Pick<T, 'code'>>(fields).lean();
+    const either = await this.model.find().select<Pick<T, 'code'>>(hideId ? ['code', '-_id'] : ['code']).lean();
+    return [
+      one.code, first.code, byString[0].code, rows[0].code,
+      listed[0].code, withoutId[0].code, dynamic[0].code, either[0].code,
+    ].map(code => code.toUpperCase());
   }
 }
