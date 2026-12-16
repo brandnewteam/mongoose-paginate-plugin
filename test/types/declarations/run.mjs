@@ -1,14 +1,26 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const tsc = require.resolve('typescript/bin/tsc');
+// Find the build beside this file, whatever the current directory is.
+const packageRoot = fileURLToPath(new URL('../../../', import.meta.url));
 // Pin both ends of each regression independently of the installed peer.
 const versions = ['8.0.0', '8.24.14', '9.0.0', '9.13.5'];
 const root = mkdtempSync(join(tmpdir(), 'paginate-declarations-'));
+
+// npm exposes its own CLI to the scripts it runs. Use the npm on PATH when
+// this file is started directly or through another package manager.
+function install(cwd, packages) {
+  const args = ['install', '--no-save', '--ignore-scripts', '--no-audit', '--no-fund', ...packages];
+  const cli = process.env.npm_execpath;
+  if (cli?.endsWith('npm-cli.js')) execFileSync(process.execPath, [cli, ...args], { cwd, stdio: 'inherit' });
+  else execSync(`npm ${args.join(' ')}`, { cwd, stdio: 'inherit' });
+}
 
 function compile(cwd, args) {
   execFileSync(process.execPath, [
@@ -33,15 +45,12 @@ try {
     const cwd = join(root, version);
     mkdirSync(cwd);
     writeFileSync(join(cwd, 'package.json'), '{"private":true}');
-    execFileSync(process.execPath, [
-      process.env.npm_execpath, 'install', '--no-save', '--ignore-scripts', '--no-audit', '--no-fund',
-      `mongoose@${version}`, '@types/node@22',
-    ], { cwd, stdio: 'inherit' });
+    install(cwd, [`mongoose@${version}`, '@types/node@22']);
 
     // Copy the same build into each project so its peer resolves locally.
     const plugin = join(cwd, 'node_modules', 'mongoose-paginate-plugin');
-    cpSync('dist', join(plugin, 'dist'), { recursive: true });
-    cpSync('package.json', join(plugin, 'package.json'));
+    cpSync(join(packageRoot, 'dist'), join(plugin, 'dist'), { recursive: true });
+    cpSync(join(packageRoot, 'package.json'), join(plugin, 'package.json'));
     compile(cwd, ['--declaration', '--emitDeclarationOnly', '--outDir', 'out', ...fixtures(cwd, 'library')]);
   }
 

@@ -87,6 +87,16 @@ async function check(lean: boolean) {
   // @ts-expect-error Lean propagates to the populated reference.
   customer.greet();
 
+  // The installed version decides where _id comes from, whoever emitted the query.
+  const raw = (await library.query.lean())[0];
+  raw._id.toHexString();
+  // @ts-expect-error A lean result has no document methods.
+  raw.format();
+  (await library.populated.lean())[0]._id.toHexString();
+  (await library.required.lean())._id.toHexString();
+  // @ts-expect-error The projection excluded _id before lean.
+  (await library.included.lean())[0]._id;
+
   const custom = await library.query.paginate<{ items: typeof rows }>({ customLabels: { docs: 'items' } });
   custom.items[0].format();
   // @ts-expect-error Custom labels replace the default result.

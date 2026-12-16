@@ -109,6 +109,8 @@ TypeScript can infer the return type of `() => Order.paginate()` or `() => Order
 
 Native Mongoose overloads can still expose version-specific types. For example, exporting `Order.findById(id)` directly can include a `QueryWithHelpers` signature with more type parameters than older releases support. If your library only needs to expose the page, exporting `() => Order.findById(id).paginate()` keeps that native query out of the declaration.
 
+The same limit applies to a query built on a native `Model<T, PaginateQueryHelpers<T>>`, even after a plugin helper such as `lean()` is called on it, because the query keeps Mongoose's own document type. Export the page instead, as in `() => Order.find().lean().paginate()`, or type the model as `PaginateModel`.
+
 ### JavaScript CommonJS (`checkJs: true` + JSDoc)
 
 ```js

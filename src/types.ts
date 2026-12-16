@@ -193,6 +193,20 @@ type ModelRaw<Raw, Hydrated> = QueryParts<
 type OwnRaw<Q, Raw, Hydrated, Shape = QueryParts<Q>['raw']> =
   Same<Shape> extends Same<ModelRaw<Raw, Hydrated>> | Same<Raw> ? true : false;
 
+// A query read from emitted declarations carries the raw type of the Mongoose
+// version that produced them. Recent versions add `_id` and `__v` to the
+// model's raw type and no longer to the lean result, so a raw type written by
+// an older version would lose both. Give the model's own document, and one
+// with populated paths, the keys that the installed version adds to its model.
+// A typed selection stays as written. Check for populated paths first: the
+// comparison of keys stays unresolved in generic code.
+type LeanRaw<Q, Raw, Hydrated, Shape = QueryParts<Q>['raw'], Own = ModelRaw<Raw, Hydrated>> =
+  Same<Shape> extends Same<Own> ? Shape
+  : Same<Shape> extends Same<Raw> ? Own
+  : [keyof State<Q>['pathFlags']] extends [never] ? Shape
+  : [keyof Raw] extends [keyof Shape] ? WithKeys<Shape, Own, Exclude<keyof Own, keyof Shape>> : Shape;
+type WithKeys<Shape, Own, Missing> = [Missing] extends [never] ? Shape : Shape & Pick<Own, Missing & keyof Own>;
+
 type NativeMode<Q, Op = QueryParts<Q>['op'], Doc = QueryParts<Q>['doc'], Result = QueryResult<Q>> =
   Op extends QueryOpThatReturnsDocument
     ? Same<Result> extends Same<Doc[]> | Same<Doc | null> | Same<Doc> ? undefined
@@ -464,7 +478,7 @@ type Row<Raw, Hydrated, Lean, Shape = never> = Lean extends true
 
 // Keep the native version key when inheriting lean. Mapping the entire
 // generic document via GetLeanResultType loses scalar fields in 8.7–8.8.
-type QueryShape<Q, Raw, Native = GetLeanResultType<QueryParts<Q>['raw'], unknown, 'find'>> =
+type QueryShape<Q, Raw, Hydrated, Native = GetLeanResultType<LeanRaw<Q, Raw, Hydrated>, unknown, 'find'>> =
   [LeanShape<Q>] extends [never]
     ? Mode<Q> extends true ? LeanPaginateDocument<Raw> & Pick<Native, Extract<'__v', keyof Native>> : never
     : LeanShape<Q>;
@@ -478,7 +492,7 @@ type PopulatedRow<Q, Raw, Hydrated, Lean, P, Paths = QueryPopulatedPaths<Q, Raw,
 // lean and an explicitly typed lean shape can change their type.
 type QueryRow<Q, Raw, Hydrated, O = {}, Lean = PageMode<O, Mode<Q>>, P = Projection<O>> =
   ApplyProjection<OwnRaw<Q, Raw, Hydrated> extends true
-    ? Project<Row<Raw, Hydrated, Lean, QueryShape<Q, Raw>>,
+    ? Project<Row<Raw, Hydrated, Lean, QueryShape<Q, Raw, Hydrated>>,
         P extends undefined ? Extract<State<Q>['hiddenId'], '_id'> : never>
     : Project<PopulatedRow<Q, Raw, Hydrated, Lean, Option<O, 'populate'>>,
         P extends undefined ? QueryExclusions<Q, Raw> : never>,
@@ -494,10 +508,14 @@ type FindResult<Q, Doc, Op = QueryParts<Q>['op'], Result = QueryResult<Q>> =
 
 type NativeLeanResult<
   Q,
+  Schema,
+  Hydrated,
   Raw = QueryParts<Q>['raw'],
   Flags = State<Q>['pathFlags'],
   Paths = Pick<Raw, Extract<keyof Flags, keyof Raw>>,
-  Doc = [LeanShape<Q>] extends [never] ? GetLeanResultType<Raw, unknown, 'find'> : LeanShape<Q>,
+  Doc = [LeanShape<Q>] extends [never]
+    ? GetLeanResultType<LeanRaw<Q, Schema, Hydrated>, unknown, 'find'>
+    : LeanShape<Q>,
 > = FindResult<Q, Project<
   ApplyProjection<WithPopulatedPaths<Doc, ActivePaths<Paths, undefined, true, Flags>>, Raw, State<Q>['projection']>,
   Extract<State<Q>['hiddenId'], '_id'>
@@ -667,13 +685,16 @@ export interface PaginateQueryHelpers<
     _?: null,
   ): ChangedLean<Q, TRawDocType, THydratedDocumentType, undefined>;
 
-  lean<Q extends AnyQuery>(this: Q, _?: null): QueryWithResult<Q, NativeLeanResult<Q>, true>;
+  lean<Q extends AnyQuery>(
+    this: Q,
+    _?: null,
+  ): QueryWithResult<Q, NativeLeanResult<Q, TRawDocType, THydratedDocumentType>, true>;
 
   lean<Q extends AnyQuery>(
     this: Q,
     value: true | Extract<QueryOptions['lean'], object>,
     _?: null,
-  ): QueryWithResult<Q, NativeLeanResult<Q>, true>;
+  ): QueryWithResult<Q, NativeLeanResult<Q, TRawDocType, THydratedDocumentType>, true>;
 
   lean<Result, Q extends AnyQuery = Extract<this, AnyQuery>>(
     this: Q,
