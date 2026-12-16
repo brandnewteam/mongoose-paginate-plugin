@@ -50,7 +50,7 @@ namespace paginate {
   export type PaginateQueryExecutionOptions = Types.PaginateQueryExecutionOptions;
   export type PaginateQueryHelpers<
     TRawDocType = any,
-    THydratedDocumentType = import('mongoose').HydratedDocument<TRawDocType>,
+    THydratedDocumentType = Types.QueryHelperDocument<TRawDocType>,
   > = Types.PaginateQueryHelpers<TRawDocType, THydratedDocumentType>;
   export type PaginateReadPreference = Types.PaginateReadPreference;
   export type PaginateResult<T = any> = Types.PaginateResult<T>;

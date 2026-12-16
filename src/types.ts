@@ -218,9 +218,22 @@ export interface LeanUnset { [disabled]?: never }
 // combines the overloads of each union member and drops explicit generics
 // such as lean<Result>() or populate<Paths>().
 type Overloaded = 'lean' | 'populate' | 'select' | 'distinct' | 'transform';
-type Tracked<Base, Flag> = [Flag] extends [undefined]
-  ? Pick<Base, keyof Base & Overloaded> & Base & (LeanUnset | LeanDisabled)
-  : Base & ([Flag] extends [false] ? LeanDisabled : {});
+type QueryOverloads<Base> = Pick<Base, keyof Base & Overloaded>;
+
+// Name each intersection separately. A method returning `this` (e.g. sort)
+// can distribute the union again. A name on the union alone would then
+// expose the producer's full Query signature, whose arity varies by version.
+export type DefaultPaginateQuery<Result, Doc, Helpers, Raw, Op, Marker> =
+  QueryOverloads<Helpers & Query<Result, Doc, Helpers, Raw, Op>> &
+  Helpers & Query<Result, Doc, Helpers, Raw, Op> & Marker;
+
+export type PaginateQuery<Result, Doc, Helpers, Raw, Op, Flag> =
+  Helpers & Query<Result, Doc, Helpers, Raw, Op> & ([Flag] extends [false] ? LeanDisabled : {});
+
+type Tracked<Result, Doc, Helpers, Raw, Op, Flag> = [Flag] extends [undefined]
+  ? DefaultPaginateQuery<Result, Doc, Helpers, Raw, Op, LeanUnset>
+    | DefaultPaginateQuery<Result, Doc, Helpers, Raw, Op, LeanDisabled>
+  : PaginateQuery<Result, Doc, Helpers, Raw, Op, Flag>;
 
 type State<Q, Doc = QueryItem<QueryResult<Q>>> =
   Q extends QueryState<unknown, unknown, unknown, unknown, unknown, unknown> ? Q[typeof queryState] : {
@@ -274,22 +287,19 @@ type QueryWithResult<
   PathFlags = State<Q>['pathFlags'],
   P = State<Q>['projection'],
   Helpers = UpdatedHelpers<Q, Flag, Shape, Mapped, PathFlags, P>,
-> = Tracked<Helpers & Query<Result, QueryParts<Q>['doc'], Helpers, Raw, Op>, Flag>;
+> = Tracked<Result, QueryParts<Q>['doc'], Helpers, Raw, Op, Flag>;
 
 // Instantiate the native distinct method to preserve its version-specific
-// handling of arrays, nested keys and unknown fields.
+// handling of arrays, nested keys and unknown fields. Only take its values,
+// then rebuild the query with the same portable types as other operations.
 type DistinctArgs<T> = Parameters<Query<unknown, T, {}, T>['distinct']>;
 type DistinctOptions<Args> = '2' extends keyof Args ? Args['2'] : never;
-type DistinctQuery<
-  Q,
-  Key extends string,
-  Value,
-  Options,
-  Flag = LeanFlag<Option<Options, 'lean'>, Mode<Q>>,
-  Helpers = UpdatedHelpers<Q, Flag, never, false>,
-> = Tracked<Helpers & ReturnType<(
-  query: Query<Awaited<Q>, QueryParts<Q>['doc'], Helpers, QueryParts<Q>['raw'], QueryParts<Q>['op']>,
-) => ReturnType<typeof query.distinct<Key, Value>>>, Flag>;
+type DistinctValues<Doc, Key extends string, Value> = Awaited<ReturnType<(
+  query: Query<unknown, Doc>,
+) => ReturnType<typeof query.distinct<Key, Value>>>>;
+type DistinctQuery<Q, Key extends string, Value, Options> = QueryWithResult<Q,
+  DistinctValues<QueryParts<Q>['doc'], Key, Value>,
+  LeanFlag<Option<Options, 'lean'>, Mode<Q>>, never, QueryParts<Q>['raw'], 'distinct', false>;
 
 // Paths that populate<Paths>() typed: the ones that no longer match the schema's raw type.
 // Keys Mongoose adds to the raw type itself (`_id`, `__v`) are checked against the hydrated document.
@@ -532,10 +542,14 @@ type OptionsQuery<Q, Raw, Hydrated, O,
   Flag, LeanShape<Q>, QueryParts<Q>['raw'], QueryParts<Q>['op'], State<Q>['mapped'],
   State<Q>['pathFlags'], P extends undefined ? State<Q>['projection'] : P>;
 
+// A standalone helper on a native Model uses Mongoose's own default document.
+// Give it a serializable name just like PaginateHydratedDocument below.
+export type QueryHelperDocument<Raw> = HydratedDocument<Raw> & {};
+
 /** Schema query helpers registered by the plugin. */
 export interface PaginateQueryHelpers<
   TRawDocType = any,
-  THydratedDocumentType = HydratedDocument<TRawDocType>,
+  THydratedDocumentType = QueryHelperDocument<TRawDocType>,
 > {
   // A literal parameter gives these overloads priority over Query's generic
   // methods in QueryWithHelpers. No extra argument is required at runtime.
@@ -704,6 +718,8 @@ export interface PaginateQueryHelpers<
 
 // Let the installed Mongoose version supply its own HydratedDocument signature.
 // Early 8.x versions accept only three type arguments, newer versions also track virtuals.
+// The intersection gives TypeScript a named result to emit. InstanceType
+// alone expands to version-specific Document arguments and override types.
 export type PaginateHydratedDocument<
   TRawDocType = any,
   TQueryHelpers = {},
@@ -716,7 +732,7 @@ export type PaginateHydratedDocument<
     TInstanceMethods,
     TVirtuals
   >
->;
+> & {};
 
 // Start the same tracking when options are supplied to a model operation.
 // Put the helpers first so lean(false) on a count or distinct query still
@@ -724,7 +740,7 @@ export type PaginateHydratedDocument<
 type ModelQuery<Raw, Helpers, Hydrated, O, Op, Result, P = undefined,
   Flag = LeanFlag<Option<O, 'lean'>, undefined>,
   H = Helpers & QueryState<Boxed<Flag>, never, never, false, {}, P>,
-> = Tracked<H & Query<Result, Hydrated, H, Raw, Op>, Flag>;
+> = Tracked<Result, Hydrated, H, Raw, Op, Flag>;
 
 // Keep native query results separate from the page (including metadata,
 // nullability, and the absence of the plugin's optional id on direct reads).
