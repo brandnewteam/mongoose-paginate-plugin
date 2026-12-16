@@ -276,9 +276,6 @@ type WithoutState<H> = H extends QueryState<infer F, infer S, infer I, infer M, 
   ? H extends infer Rest & QueryState<F, S, I, M, P, S0> ? Rest : H
   : H;
 
-type UpdatedHelpers<Q, Flag, Shape, Mapped, PathFlags = State<Q>['pathFlags'], P = State<Q>['projection']> =
-  WithoutState<QueryParts<Q>['helpers']> & QueryState<Boxed<Flag>, Shape, State<Q>['hiddenId'], Mapped, PathFlags, P>;
-
 // Infer the entire options object. Inferring just "lean?: Flag" discards
 // undefined for an optional false, which must keep the previous setting.
 type Option<O, Key extends PropertyKey> = O extends unknown
@@ -304,7 +301,8 @@ type QueryWithResult<
   Mapped = State<Q>['mapped'],
   PathFlags = State<Q>['pathFlags'],
   P = State<Q>['projection'],
-  Helpers = UpdatedHelpers<Q, Flag, Shape, Mapped, PathFlags, P>,
+  HiddenId = State<Q>['hiddenId'],
+  Helpers = WithoutState<QueryParts<Q>['helpers']> & QueryState<Boxed<Flag>, Shape, HiddenId, Mapped, PathFlags, P>,
 > = Tracked<Result, QueryParts<Q>['doc'], Helpers, Raw, Op, Flag>;
 
 // Instantiate the native distinct method to preserve its version-specific
@@ -381,7 +379,7 @@ type PopulateDoc<Doc, Paths> = Paths extends unknown ? WithPopulatedPaths<Doc, P
 
 type Fields<T> = T extends unknown ? keyof T : never;
 type QueryExclusions<Q, Raw, Shape = QueryParts<Q>['raw']> = unknown extends Shape ? never
-  : Exclude<keyof Raw, Fields<Shape>> | Extract<State<Q>['hiddenId'], '_id'>;
+  : Exclude<keyof Raw, Fields<Shape> | '_id'>;
 
 type SelectKeys<S> = S extends readonly (infer Item)[] ? SelectKeys<Item>
   : S extends `${infer Head} ${infer Tail}` ? Head | SelectKeys<Tail> : S;
@@ -442,8 +440,15 @@ export type NestedFields<Doc, Paths, Include extends boolean> = {
 };
 
 type PickFields<Doc, K> = Pick<Doc, K & keyof Doc>;
-type Project<Doc, Missing extends PropertyKey> = [Missing] extends [never] ? Doc
-  : Doc extends unknown ? Omit<Doc, Missing> : never;
+// A runtime field list may include '-_id'. Carry that uncertainty separately
+// from known exclusions so that only the identifier needs narrowing.
+type Project<Doc, Missing extends PropertyKey, HiddenId = never> =
+  [Missing | HiddenId] extends [never] ? Doc
+  : Doc extends unknown
+    ? 'optional' extends HiddenId
+      ? Omit<Doc, Missing | '_id'> & Partial<PickFields<Doc, Exclude<'_id', Missing>>>
+      : Omit<Doc, Missing | Extract<HiddenId, '_id'>>
+    : never;
 
 // Pick the known fields directly. Computing only the complement of keyof T
 // would hide these fields and Mongoose methods inside a generic repository.
@@ -489,12 +494,13 @@ type PopulatedRow<Q, Raw, Hydrated, Lean, P, Paths = QueryPopulatedPaths<Q, Raw,
 
 // The paginated documents come from the model. Only projection, population,
 // lean and an explicitly typed lean shape can change their type.
-type QueryRow<Q, Raw, Hydrated, O = {}, Lean = PageMode<O, Mode<Q>>, P = Projection<O>> =
+type QueryRow<Q, Raw, Hydrated, O = {}, Lean = PageMode<O, Mode<Q>>, P = Projection<O>,
+  HiddenId = P extends undefined ? State<Q>['hiddenId'] : never,
+> =
   ApplyProjection<OwnRaw<Q, Raw, Hydrated> extends true
-    ? Project<Row<Raw, Hydrated, Lean, QueryShape<Q, Raw, Hydrated>>,
-        P extends undefined ? Extract<State<Q>['hiddenId'], '_id'> : never>
+    ? Project<Row<Raw, Hydrated, Lean, QueryShape<Q, Raw, Hydrated>>, never, HiddenId>
     : Project<PopulatedRow<Q, Raw, Hydrated, Lean, Option<O, 'populate'>>,
-        P extends undefined ? QueryExclusions<Q, Raw> : never>,
+        P extends undefined ? QueryExclusions<Q, Raw> : never, HiddenId>,
     Raw, P extends undefined ? State<Q>['projection'] : P>;
 
 type FindResult<Q, Doc, Op = QueryParts<Q>['op'], Result = QueryResult<Q>> =
@@ -521,7 +527,7 @@ type NativeLeanResult<
     : LeanShape<Q>,
 > = FindResult<Q, Project<
   ApplyProjection<WithPopulatedPaths<Doc, ActivePaths<Paths, undefined, true, Flags>>, Raw, State<Q>['projection']>,
-  Extract<State<Q>['hiddenId'], '_id'>
+  never, State<Q>['hiddenId']
 >>;
 
 // Keep the inherited query out of contextual inference when the caller
@@ -555,8 +561,7 @@ type SelectFields<Raw> = { [K in keyof Raw]?: unknown };
 
 // Once the caller supplies Fields, TypeScript cannot infer a second type
 // argument for the literal selection. The select() overloads recognize the
-// literals below instead. A string, array or object built at runtime matches
-// none of them and is read as a plain list of the fields to include.
+// literals below instead. Arrays with unknown contents may exclude _id.
 type Token<T extends string> = `${'' | `${string} `}${T}${'' | ` ${string}`}`;
 
 // A tuple type has room for a single rest element, so `T` cannot be matched
@@ -564,12 +569,19 @@ type Token<T extends string> = `${'' | `${string} `}${T}${'' | ` ${string}`}`;
 type Listed<T extends string, Before extends string[] = []> = Before['length'] extends 4 ? never
   : readonly [...Before, T, ...string[]] | readonly [...string[], T, ...Before] | Listed<T, [...Before, string]>;
 
-type Excludes<Key extends string> = Token<`-${Key}`> | Listed<`-${Key}`> | { [K in Key]: 0 | false };
+type Excludes<Key extends string, Items extends string = string> =
+  Token<`-${Key}`> | (Listed<`-${Key}`> & readonly Items[]) | { [K in Key]: 0 | false };
+
+// Match only paths that cannot be '-_id'. In particular a string index
+// signature must not turn every runtime string[] into a known field list.
+type SchemaKey<Raw> = string extends keyof Raw ? never : Extract<keyof Raw, string>;
+type IncludedPath<Raw> = SchemaKey<Raw> | '_id' | '__v' | `+${string}` | `${SchemaKey<Raw>}.${string}`;
+type ExcludedPath<Raw> = `-${Exclude<SchemaKey<Raw>, '_id' | '__v'>}` | `-${string}.${string}`;
 
 // MongoDB rejects a projection that mixes included and excluded fields, with
 // the exception of `_id`. A selection that starts with another exclusion can
 // therefore only exclude, and returns every other field including `__v`.
-type Exclusive = `-${string}` | readonly `-${string}`[] | { [path: string]: 0 | false };
+type Exclusive<Raw> = `-${string}` | readonly ExcludedPath<Raw>[] | { [path: string]: 0 | false };
 type ExclusiveWithoutId =
   | '-_id' | `-_id -${string}` | `-${string} -_id${'' | ` ${string}`}`
   | (readonly `-${string}`[] & Listed<'-_id'>)
@@ -581,11 +593,12 @@ type Unlisted<Fields> = Exclude<'__v', keyof Fields>;
 // A typed selection can contain every schema field and still omit metadata.
 // Keep those exclusions in the projection so neither ModelRaw nor
 // GetLeanResultType can add the keys back when lean() runs in another project.
-type SelectedQuery<Q, Raw, Fields, Hidden extends PropertyKey> = [keyof Fields] extends [never] ? Q
+type SelectedQuery<Q, Raw, Fields, Hidden extends PropertyKey, HiddenId = State<Q>['hiddenId']> =
+  [keyof Fields] extends [never] ? Q
   : QueryWithResult<Q,
-      FindResult<Q, Project<QueryItem<QueryResult<Q>>, Exclude<keyof Raw, keyof Fields> | Hidden>>,
+      FindResult<Q, Project<QueryItem<QueryResult<Q>>, Exclude<keyof Raw, keyof Fields | '_id'> | Hidden, HiddenId>>,
       Mode<Q>, LeanShape<Q>, Fields, QueryParts<Q>['op'], State<Q>['mapped'],
-      State<Q>['pathFlags'], Omit<Selection<State<Q>['projection']>, Hidden> & Record<Hidden, 0>>;
+      State<Q>['pathFlags'], Omit<Selection<State<Q>['projection']>, Hidden> & Record<Hidden, 0>, HiddenId>;
 
 type ChainedFind<Q, Raw, Hydrated, Op, O, Flag = LeanFlag<Option<O, 'lean'>, Mode<Q>>,
   Doc = QueryRow<Q, Raw, Hydrated, {}, LeanFlag<Flag, false>>> =
@@ -598,7 +611,8 @@ type OptionsQuery<Q, Raw, Hydrated, O,
   P = Projection<O>,
 > = QueryWithResult<Q, FindResult<Q, QueryRow<Q, Raw, Hydrated, {}, LeanFlag<Flag, false>, P>>,
   Flag, LeanShape<Q>, QueryParts<Q>['raw'], QueryParts<Q>['op'], State<Q>['mapped'],
-  State<Q>['pathFlags'], P extends undefined ? State<Q>['projection'] : P>;
+  State<Q>['pathFlags'], P extends undefined ? State<Q>['projection'] : P,
+  P extends undefined ? State<Q>['hiddenId'] : never>;
 
 // A standalone helper on a native Model uses Mongoose's own default document.
 // Give it a serializable name just like PaginateHydratedDocument below.
@@ -662,7 +676,7 @@ export interface PaginateQueryHelpers<
   // typed `any` matches the first: an array of plain fields, which keeps _id.
   select<Fields extends SelectFields<TRawDocType>, Q extends AnyQuery = Extract<this, AnyQuery>>(
     this: Q,
-    selection: SelectArgument<TRawDocType> & readonly (keyof TRawDocType | '_id' | '__v')[],
+    selection: SelectArgument<TRawDocType> & readonly IncludedPath<TRawDocType>[],
     _?: null,
   ): SelectedQuery<Q, TRawDocType, Fields, Unlisted<Fields>>;
 
@@ -686,15 +700,28 @@ export interface PaginateQueryHelpers<
 
   select<Fields extends SelectFields<TRawDocType>, Q extends AnyQuery = Extract<this, AnyQuery>>(
     this: Q,
-    selection: SelectArgument<TRawDocType> & Excludes<'__v'>,
+    selection: SelectArgument<TRawDocType> & Excludes<'__v', ExcludedPath<TRawDocType> | '-__v'>,
     _?: null,
   ): SelectedQuery<Q, TRawDocType, Fields, '__v'>;
 
   select<Fields extends SelectFields<TRawDocType>, Q extends AnyQuery = Extract<this, AnyQuery>>(
     this: Q,
-    selection: SelectArgument<TRawDocType> & Exclusive,
+    selection: SelectArgument<TRawDocType> & Exclusive<TRawDocType>,
     _?: null,
   ): SelectedQuery<Q, TRawDocType, Fields, never>;
+
+  // Both branches may be exclusive even when only one excludes _id.
+  select<Fields extends SelectFields<TRawDocType>, Q extends AnyQuery = Extract<this, AnyQuery>>(
+    this: Q,
+    selection: SelectArgument<TRawDocType> & readonly (ExcludedPath<TRawDocType> | '-_id')[],
+    _?: null,
+  ): SelectedQuery<Q, TRawDocType, Fields, never, 'optional'>;
+
+  select<Fields extends SelectFields<TRawDocType>, Q extends AnyQuery = Extract<this, AnyQuery>>(
+    this: Q,
+    selection: SelectArgument<TRawDocType> & readonly string[],
+    _?: null,
+  ): SelectedQuery<Q, TRawDocType, Fields, Unlisted<Fields>, 'optional'>;
 
   select<Fields extends SelectFields<TRawDocType> = {}, Q extends AnyQuery = Extract<this, AnyQuery>>(
     this: Q,

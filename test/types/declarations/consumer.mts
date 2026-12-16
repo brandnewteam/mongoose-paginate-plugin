@@ -171,6 +171,24 @@ async function check(lean: boolean) {
   listed.__v;
   (await library.listed.lean().paginate()).docs[0]._id.toHexString();
 
+  const runtime = (await library.runtimeFields)[0];
+  runtime._id?.toHexString();
+  runtime.format().toUpperCase();
+  // @ts-expect-error The runtime list may contain '-_id'.
+  runtime._id.toHexString();
+  const conditional = (await library.conditionalFields.lean())[0];
+  conditional.code.toUpperCase();
+  if (conditional._id) conditional._id.toHexString();
+  // @ts-expect-error Only one branch returns the identifier.
+  conditional._id.toHexString();
+  // @ts-expect-error A page keeps the conditional projection.
+  (await library.conditionalFields.lean().paginate()).docs[0]._id.toHexString();
+  // @ts-expect-error A dynamic projection also reaches pagination.
+  (await library.runtimeFields.lean().paginate()).docs[0]._id.toHexString();
+  // @ts-expect-error An explicit exclusion removes the key entirely.
+  (await library.literalFields.lean().paginate()).docs[0]._id;
+  (await library.runtimeFields.lean().paginate({ select: 'code' })).docs[0]._id.toHexString();
+
   const custom = await library.query.paginate<{ items: typeof rows }>({ customLabels: { docs: 'items' } });
   custom.items[0].format();
   // @ts-expect-error Custom labels replace the default result.

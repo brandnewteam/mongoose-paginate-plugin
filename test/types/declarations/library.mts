@@ -66,6 +66,12 @@ export const withoutTotal = Shipments.find().select<Omit<Shipment, 'total'>>('-t
 export const withoutNote = Parcels.find().select<Omit<Parcel, 'note'>>({ note: 0 });
 export const listed = Shipments.find().select<Pick<Shipment, 'code' | 'address'>>(['code', 'address.city']);
 
+declare const hideId: boolean;
+const fields: string[] = ['code', '-_id'];
+export const runtimeFields = Shipments.find().select<Pick<Shipment, 'code'>>(fields);
+export const conditionalFields = Shipments.find().select<Pick<Shipment, 'code'>>(hideId ? ['code', '-_id'] : ['code']);
+export const literalFields = Shipments.find().select<Pick<Shipment, 'code'>>(['code', '-_id']);
+
 export class Repository<T extends { code: string }, M> {
   constructor(private readonly model: PaginateModel<T, {}, M>) {}
 

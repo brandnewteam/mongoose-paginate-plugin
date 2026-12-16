@@ -21,12 +21,16 @@ interface Note { code: string; text?: string }
 declare const Notes: PaginateModel<Note>;
 declare const Invoices: PaginateModel<{ _id: string; code: string; memo?: string }>;
 
+// Mongoose 8.7.2 declares __v as optional. Match the installed document
+// type while still rejecting a selection that drops the key completely.
+declare function checkVersion(row: Pick<HydratedDocument<Order>, '__v'> | undefined): void;
+
 // Consumer declarations must be able to name the state carried by the query.
 export const ordersQuery = Orders.find();
 export const codesQuery = Orders.find().lean().distinct('code').orFail().lean(false);
 export const projectedQuery = Orders.find().setOptions({ lean: true, projection: { code: 1, _id: 0 } });
 
-async function projection() {
+async function projection(hideId: boolean) {
   const query = Orders.find({}, { code: 1, _id: 0 });
   const page = await query.paginate({ lean: true });
   page.docs[0]?.code.toUpperCase();
@@ -69,26 +73,53 @@ async function projection() {
   const byList = Orders.find().select<Order>(['code', '-_id', 'total', 'customer', 'reviewer']);
   // @ts-expect-error The exclusion can appear in the middle of an array.
   (await byList.lean())[0]?._id;
-  // Only a literal '-_id' removes the identifier, whatever else the array lists.
+  // A runtime list may contain '-_id'. Keep the other fields and methods precise.
   const names: string[] = ['code'];
-  (await Orders.find().select<CodeOnly>(names).paginate()).docs[0]?._id.toHexString();
+  const dynamicFields = Orders.find().select<CodeOnly>(names);
+  const row = (await dynamicFields.paginate()).docs[0];
+  row?._id?.toHexString();
+  row?.format();
+  // @ts-expect-error The identifier is not guaranteed.
+  row?._id.toHexString();
+  // @ts-expect-error Optional metadata must not restore excluded fields.
+  row?.total;
+  const leanRow = (await dynamicFields.lean().sort('code').paginate()).docs[0];
+  leanRow?.code.toUpperCase();
+  leanRow?._id?.toHexString();
+  // @ts-expect-error The sorted page still uses the dynamic projection.
+  leanRow?._id.toHexString();
+  // @ts-expect-error Hydrating the same query cannot guarantee the identifier.
+  (await dynamicFields.lean().lean(false))[0]?._id.toHexString();
+  const replaced = dynamicFields.setOptions({ projection: { code: 1 } });
+  (await replaced.lean())[0]?._id.toHexString();
+  const exclusions = Orders.find().select<Omit<Order, 'total'>>(hideId ? ['-total', '-_id'] : ['-total']);
+  checkVersion((await exclusions)[0]);
+  (await exclusions)[0]?._id?.toHexString();
+  // @ts-expect-error Both branches exclude total, but only one also excludes _id.
+  (await exclusions.lean().paginate()).docs[0]?._id.toHexString();
+  const version = Orders.find().select<Order>(hideId ? ['-__v', '-_id'] : ['-__v']);
+  // @ts-expect-error An explicit version exclusion does not guarantee _id.
+  (await version)[0]?._id.toHexString();
+  // @ts-expect-error Both branches exclude the version key.
+  (await version)[0]?.__v;
   (await Orders.find().select<CodeOnly>(['code', 'customer.name']))[0]?._id.toHexString();
   (await Orders.find().select<CodeOnly>(['code', '+total']).lean().paginate()).docs[0]?._id.toHexString();
   (await Orders.find().select<Omit<Order, 'total'>>(['-total']))[0]?._id.toHexString();
+  checkVersion((await Orders.find().select<Order>(['-customer.name']))[0]);
   const lastInList = await Orders.find().select<CodeOnly>(['code', 'customer.name', '-_id']);
   // @ts-expect-error The exclusion follows a nested path.
   lastInList[0]?._id;
 
   // A selection that only excludes fields returns the version key.
   const withoutTotal = Orders.find().select<Omit<Order, 'total'>>('-total');
-  (await withoutTotal)[0]?.__v.toFixed();
-  (await withoutTotal.paginate()).docs[0]?.__v.toFixed();
+  checkVersion((await withoutTotal)[0]);
+  checkVersion((await withoutTotal.paginate()).docs[0]);
   // @ts-expect-error The selection excluded total.
   (await withoutTotal)[0]?.total;
-  (await Orders.find().select<Omit<Order, 'total'>>({ total: 0 }))[0]?.__v.toFixed();
-  (await Orders.find().select<Omit<Order, 'total'>>(['-total', '-customer.name']))[0]?.__v.toFixed();
+  checkVersion((await Orders.find().select<Omit<Order, 'total'>>({ total: 0 }))[0]);
+  checkVersion((await Orders.find().select<Omit<Order, 'total'>>(['-total', '-customer.name']))[0]);
   const withoutId = await Orders.find().select<Order>('-_id');
-  withoutId[0]?.__v.toFixed();
+  checkVersion(withoutId[0]);
   // @ts-expect-error Excluding _id alone still removes it.
   withoutId[0]?._id;
   const withoutVersion = await Orders.find().select<Omit<Order, 'total'>>('-total -__v');

@@ -563,6 +563,21 @@ describe('integration: Model.paginate and Query.prototype.paginate against Mongo
     }
   });
 
+  it('applies runtime field lists to direct reads and lean pages', async () => {
+    for (const hideId of [true, false]) {
+      const fields: string[] = hideId ? ['title', '-_id'] : ['title'];
+      const query = Book.find({ pages: 110 }).select<Pick<IBook, 'title'>>(fields).lean();
+      const page = await query.paginate();
+      const direct = await query;
+      for (const book of [direct[0], page.docs[0]]) {
+        expect(book?.title).toBe('book 01');
+        expect(book?._id !== undefined).toBe(!hideId);
+        expect(book).not.toHaveProperty('__v');
+        expect(book).not.toHaveProperty('pages');
+      }
+    }
+  });
+
   it('merges lean independently of projection and population', async () => {
     const projected = await Book.find({}, { title: 1, _id: 0 }).paginate({ lean: true });
     expect(projected.docs[0]).toEqual({ title: expect.any(String) });
