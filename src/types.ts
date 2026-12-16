@@ -160,15 +160,28 @@ type SameType<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false
 // made one after the other stay unresolved in generic code once the first fails.
 type Same<T> = <G>() => G extends T ? 1 : 2;
 
-// Read the five parameters shared by every supported Query version through
-// one native method. $where forwards the helpers, operation and projection
+// If H is still generic, inspecting H & Query<...> in a conditional type
+// defers the entire lookup. Let lean() and paginate() infer these parameters
+// from a type-only property instead. Keep H separate from the query state
+// so the next query can expose the same helpers with a new state.
+declare const receiver: unique symbol;
+declare const queryParts: unique symbol;
+interface QueryReceiver<Q> { [receiver]?: Q }
+interface ModelHelpers<Helpers, Schema, Doc> {
+  [queryModel]: { raw: Schema; doc(): Doc; helpers: Helpers };
+}
+interface QueryInfo<Result = unknown, Doc = unknown, Helpers = unknown, Raw = unknown, Op = unknown, Schema = unknown> {
+  [queryParts]: { doc: Doc; helpers: ModelHelpers<Helpers, Schema, Doc>; raw: Raw; op: Op };
+  exec(): Promise<Result>;
+}
+type QueryInput = AnyQuery | QueryInfo;
+
+// For native queries, $where forwards the helpers, operation and projection
 // and is unaffected by any of the overloads below.
-type QueryParts<Q> = Q extends Pick<
-  Query<unknown, infer Doc, infer Helpers, infer Raw, infer Op>,
-  '$where'
->
-  ? { doc: Doc; helpers: Helpers; raw: Raw; op: Op }
-  : never;
+type QueryParts<Q> = Q extends QueryInfo ? Q[typeof queryParts]
+  : Q extends Pick<Query<unknown, infer Doc, infer Helpers, infer Raw, infer Op>, '$where'>
+    ? { doc: Doc; helpers: Helpers; raw: Raw; op: Op }
+    : never;
 
 type QueryItem<Result> = Result extends (infer Item)[] ? Item : NonNullable<Result>;
 type QueryResult<Q> = Q extends { exec(): Promise<infer Result> } ? Result : never;
@@ -238,20 +251,31 @@ export interface LeanUnset { [disabled]?: never }
 type Overloaded = 'lean' | 'populate' | 'select' | 'distinct' | 'transform';
 type QueryOverloads<Base> = Pick<Base, keyof Base & Overloaded>;
 
+// Leave the unset branch unmarked so both branches can infer a common
+// receiver. A reassignment to lean(false) still narrows to LeanDisabled.
+type QueryContext<Result, Doc, Helpers, Raw, Op, Marker, S, Schema> = [S] extends [never] ? {}
+  : QueryReceiver<QueryInfo<Result, Doc, Helpers, Raw, Op, Schema> & S &
+      (Marker extends LeanDisabled ? LeanDisabled : {})>;
+type WithState<Helpers, S> = [S] extends [never] ? Helpers : Helpers & S;
+type LeanMarker<Flag> = [Flag] extends [false] ? LeanDisabled : {};
+
 // Name each intersection separately. A method returning `this` (e.g. sort)
 // can distribute the union again. A name on the union alone would then
 // expose the producer's full Query signature, whose arity varies by version.
-export type DefaultPaginateQuery<Result, Doc, Helpers, Raw, Op, Marker> =
-  QueryOverloads<Helpers & Query<Result, Doc, Helpers, Raw, Op>> &
-  Helpers & Query<Result, Doc, Helpers, Raw, Op> & Marker;
+type QueryBody<Result, Doc, Helpers, Raw, Op> = Helpers & Query<Result, Doc, Helpers, Raw, Op>;
+export type DefaultPaginateQuery<Result, Doc, Helpers, Raw, Op, Marker, S = never, Schema = Raw> =
+  QueryOverloads<QueryBody<Result, Doc, WithState<Helpers, S>, Raw, Op>> &
+  QueryBody<Result, Doc, WithState<Helpers, S>, Raw, Op> & Marker &
+  QueryContext<Result, Doc, Helpers, Raw, Op, Marker, S, Schema>;
 
-export type PaginateQuery<Result, Doc, Helpers, Raw, Op, Flag> =
-  Helpers & Query<Result, Doc, Helpers, Raw, Op> & ([Flag] extends [false] ? LeanDisabled : {});
+export type PaginateQuery<Result, Doc, Helpers, Raw, Op, Flag, S = never, Schema = Raw> =
+  QueryBody<Result, Doc, WithState<Helpers, S>, Raw, Op> & LeanMarker<Flag> &
+  QueryContext<Result, Doc, Helpers, Raw, Op, LeanMarker<Flag>, S, Schema>;
 
-type Tracked<Result, Doc, Helpers, Raw, Op, Flag> = [Flag] extends [undefined]
-  ? DefaultPaginateQuery<Result, Doc, Helpers, Raw, Op, LeanUnset>
-    | DefaultPaginateQuery<Result, Doc, Helpers, Raw, Op, LeanDisabled>
-  : PaginateQuery<Result, Doc, Helpers, Raw, Op, Flag>;
+type Tracked<Result, Doc, Helpers, Raw, Op, Flag, S = never, Schema = Raw> = [Flag] extends [undefined]
+  ? DefaultPaginateQuery<Result, Doc, Helpers, Raw, Op, LeanUnset, S, Schema>
+    | DefaultPaginateQuery<Result, Doc, Helpers, Raw, Op, LeanDisabled, S, Schema>
+  : PaginateQuery<Result, Doc, Helpers, Raw, Op, Flag, S, Schema>;
 
 type State<Q, Doc = QueryItem<QueryResult<Q>>> =
   Q extends QueryState<unknown, unknown, unknown, unknown, unknown, unknown> ? Q[typeof queryState] : {
@@ -302,8 +326,11 @@ type QueryWithResult<
   PathFlags = State<Q>['pathFlags'],
   P = State<Q>['projection'],
   HiddenId = State<Q>['hiddenId'],
-  Helpers = WithoutState<QueryParts<Q>['helpers']> & QueryState<Boxed<Flag>, Shape, HiddenId, Mapped, PathFlags, P>,
-> = Tracked<Result, QueryParts<Q>['doc'], Helpers, Raw, Op, Flag>;
+  S = QueryState<Boxed<Flag>, Shape, HiddenId, Mapped, PathFlags, P>,
+  H = QueryParts<Q>['helpers'],
+> = H extends ModelHelpers<infer Helpers, infer Schema, unknown>
+  ? Tracked<Result, QueryParts<Q>['doc'], Helpers, Raw, Op, Flag, S, Schema>
+  : Tracked<Result, QueryParts<Q>['doc'], WithoutState<H> & S, Raw, Op, Flag>;
 
 // Instantiate the native distinct method to preserve its version-specific
 // handling of arrays, nested keys and unknown fields. Only take its values,
@@ -515,12 +542,12 @@ type FindResult<Q, Doc, Op = QueryParts<Q>['op'], Result = QueryResult<Q>> =
 // each union member. Read the model from the receiver so lean() and paginate()
 // still have a common inferred return signature after declaration emit.
 declare const queryModel: unique symbol;
-type QueryModel<Q extends AnyQuery> = NonNullable<QueryParts<Q>['helpers'][typeof queryModel]>;
-type InferredQueryRow<Q extends AnyQuery, O> =
+type QueryModel<Q extends QueryInput> = NonNullable<QueryParts<Q>['helpers'][typeof queryModel]>;
+type InferredQueryRow<Q extends QueryInput, O> =
   QueryRow<Q, QueryModel<Q>['raw'], ReturnType<QueryModel<Q>['doc']>, O>;
 
 type NativeLeanResult<
-  Q extends AnyQuery,
+  Q extends QueryInput,
   Raw = QueryParts<Q>['raw'],
   Flags = State<Q>['pathFlags'],
   Paths = Pick<Raw, Extract<keyof Flags, keyof Raw>>,
@@ -789,19 +816,19 @@ export interface PaginateQueryHelpers<
     _?: null,
   ): DistinctQuery<Q, Key, Value, Options>;
 
-  lean<Q extends AnyQuery>(
-    this: Q,
+  lean<Q extends QueryInput>(
+    this: Q | QueryReceiver<Q>,
     value: undefined,
     _?: null,
   ): ChangedLean<Q, TRawDocType, THydratedDocumentType, undefined>;
 
-  lean<Q extends AnyQuery>(
-    this: Q,
+  lean<Q extends QueryInput>(
+    this: Q | QueryReceiver<Q>,
     _?: null,
   ): QueryWithResult<Q, NativeLeanResult<Q>, true>;
 
-  lean<Q extends AnyQuery>(
-    this: Q,
+  lean<Q extends QueryInput>(
+    this: Q | QueryReceiver<Q>,
     value: true | Extract<QueryOptions['lean'], object>,
     _?: null,
   ): QueryWithResult<Q, NativeLeanResult<Q>, true>;
@@ -811,16 +838,16 @@ export interface PaginateQueryHelpers<
     ...args: [] | [true | Extract<QueryOptions['lean'], object>]
   ): QueryWithResult<Q, Result | Extract<Awaited<Q>, null>, true, QueryItem<Result>>;
 
-  lean<Q extends AnyQuery>(
-    this: Q,
+  lean<Q extends QueryInput>(
+    this: Q | QueryReceiver<Q>,
     value: false,
   ): ChangedLean<Q, TRawDocType, THydratedDocumentType, false>;
 
   // Any other value, such as `options | false` or an optional flag, may or
   // may not enable lean. Without this overload the native method would be
   // chosen and the tracked setting would go stale.
-  lean<Q extends AnyQuery, const Value extends QueryOptions['lean']>(
-    this: Q,
+  lean<Q extends QueryInput, const Value extends QueryOptions['lean']>(
+    this: Q | QueryReceiver<Q>,
     value: Value,
     _?: null,
   ): ChangedLean<Q, TRawDocType, THydratedDocumentType, Value, LeanShape<Q>>;
@@ -839,8 +866,8 @@ export interface PaginateQueryHelpers<
     },
   ): Promise<TCustomResult>;
 
-  paginate<TQuery extends AnyQuery, const O extends PaginateOptions<TRawDocType> | undefined = undefined>(
-    this: TQuery,
+  paginate<TQuery extends QueryInput, const O extends PaginateOptions<TRawDocType> | undefined = undefined>(
+    this: TQuery | QueryReceiver<TQuery>,
     options?: O,
   ): QueryPaginatePromise<TQuery, Settled<InferredQueryRow<TQuery, O>, O>>;
 
@@ -873,10 +900,10 @@ export type PaginateHydratedDocument<
 // Start the same tracking when options are supplied to a model operation.
 // Put the helpers first so lean(false) on a count or distinct query still
 // returns a number or a list of field values when executed directly.
-type ModelQuery<Raw, Helpers, Hydrated, O, Op, Result, P = undefined,
+type ModelQuery<Raw, Helpers, Hydrated, O, Op, Result, P = undefined, Schema = Raw,
   Flag = LeanFlag<Option<O, 'lean'>, undefined>,
-  H = Helpers & QueryState<Boxed<Flag>, never, never, false, {}, P>,
-> = Tracked<Result, Hydrated, H, Raw, Op, Flag>;
+  S = QueryState<Boxed<Flag>, never, never, false, {}, P>,
+> = Tracked<Result, Hydrated, Helpers, Raw, Op, Flag, S, Schema>;
 
 // Keep native query results separate from the page (including metadata,
 // nullability, and the absence of the plugin's optional id on direct reads).
@@ -890,7 +917,7 @@ type ReadResult<Doc, Op, O> = Op extends 'find' ? Doc[]
 type ModelRead<Raw, Helpers, Hydrated, Op, O, P = Projection<O>,
   Shape = ModelRaw<Raw, Hydrated>,
   Doc = ApplyProjection<ReadDoc<Shape, Hydrated, LeanFlag<Option<O, 'lean'>, false>>, Raw, P>,
-> = ModelQuery<Shape, Helpers, Hydrated, O, Op, ReadResult<Doc, Op, O>, P>;
+> = ModelQuery<Shape, Helpers, Hydrated, O, Op, ReadResult<Doc, Op, O>, P, Raw>;
 
 type ModelDistinctValues<Raw, Key extends string> = Awaited<ReturnType<(
   model: Model<Raw>,
@@ -908,12 +935,12 @@ type ModelOperations<Raw, Helpers, Methods, Virtuals, Hydrated, SchemaType> = {
   find(
     this: 0 extends 1 & SchemaType ? unknown : never,
     filter?: PaginateFilter<Raw>,
-  ): ModelQuery<ModelRaw<Raw, Hydrated>, Helpers, Hydrated, undefined, 'find', Hydrated[]>;
+  ): ModelQuery<ModelRaw<Raw, Hydrated>, Helpers, Hydrated, undefined, 'find', Hydrated[], undefined, Raw>;
 
   findOne(
     this: 0 extends 1 & SchemaType ? unknown : never,
     filter?: PaginateFilter<Raw>,
-  ): ModelQuery<ModelRaw<Raw, Hydrated>, Helpers, Hydrated, undefined, 'findOne', Hydrated | null>;
+  ): ModelQuery<ModelRaw<Raw, Hydrated>, Helpers, Hydrated, undefined, 'findOne', Hydrated | null, undefined, Raw>;
 
   find<const P extends WithoutId<Raw>, const O extends QueryOptions<Raw> | undefined = undefined>(
     filter: ReadFilter<Raw>,

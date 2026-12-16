@@ -94,6 +94,20 @@ The last `.lean()` setting applies even across `distinct()`. For example, `Order
 
 Calling `.lean()` enables lean mode. Passing an explicit `undefined` lets the defaults apply. If the argument is `true | undefined`, narrow the result before calling document methods. When a step can change the type of the page, use the returned query directly or store it in a new variable. For example, `const plain = codes.lean()` keeps the lean setting even when awaiting `codes` and `plain` would both return strings. Mongoose mutates the query, so avoid using an earlier alias after changing its mode.
 
+### Generic query helpers
+
+In a repository that accepts `PaginateModel<IOrder, H>`, `model.find().lean().paginate()` infers plain orders even while `H` is generic. If you also chain a custom helper, TypeScript can resolve its `this` return type to `H` alone. For a helper that returns the same query, declare the receiver explicitly to keep the whole chain typed.
+
+```ts
+interface OrderHelpers {
+  forCustomer<Q>(this: Q, id: string): Q;
+}
+
+function list<H extends OrderHelpers>(model: PaginateModel<IOrder, H>, id: string) {
+  return model.find().lean().forCustomer(id).paginate();
+}
+```
+
 ### Projections
 
 Pagination preserves typed selections and literal projections passed to `.setOptions()`. Use `.select<Pick<IOrder, 'code'>>('code')` for a chained selection that works across Mongoose 8 and 9. A per-call `select` or `projection` replaces the query selection. When both are supplied, the plugin applies `select` after the projection. A projection in `options` replaces the initial projection before that step.

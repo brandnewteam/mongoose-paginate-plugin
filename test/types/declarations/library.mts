@@ -55,6 +55,24 @@ interface Helpers { active(): this }
 declare const WithHelpers: PaginateModel<Shipment, Helpers, { format(): string }>;
 export const inlineHelpers = WithHelpers.find();
 
+// Keep H generic during declaration emit. The consumer supplies additional
+// helpers that the producer cannot know about.
+export class ShipmentRepository<H extends Helpers> {
+  constructor(private readonly model: PaginateModel<Shipment, H, Methods>) {}
+
+  query() {
+    return this.model.find().lean();
+  }
+
+  list() {
+    return this.model.find().lean().paginate();
+  }
+
+  hydrated() {
+    return this.model.find().lean().paginate({ lean: false });
+  }
+}
+
 // Some models register the plugin helpers in their own interface too.
 // The page must still emit a single portable hydrated document type.
 interface ExtendedHelpers extends PaginateQueryHelpers<Shipment> { active(): this }

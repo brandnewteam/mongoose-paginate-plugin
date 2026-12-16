@@ -227,6 +227,31 @@ async function check(lean: boolean) {
   custom.docs;
 }
 
+interface ShipmentHelpers {
+  active(): this;
+  byCode(code: string): this;
+}
+declare const shipments: library.ShipmentRepository<ShipmentHelpers>;
+async function checkGenericHelpers() {
+  const row = (await shipments.list()).docs[0];
+  row.code.toUpperCase();
+  row._id.toHexString();
+  // @ts-expect-error The producer enabled lean.
+  row.format();
+  const query = shipments.query().active().byCode('A');
+  // @ts-expect-error The consumer's helper still requires a string.
+  query.byCode(42);
+  const selected = (await query.paginate({ select: 'code' })).docs[0];
+  selected.code.toUpperCase();
+  // @ts-expect-error Only code was requested.
+  selected.total;
+  // @ts-expect-error Calling helpers must not reset lean.
+  selected.save();
+  const doc = (await shipments.hydrated()).docs[0];
+  doc.format().toUpperCase();
+  await doc.save();
+}
+
 declare const repo: library.Repository<{ code: string; total: number }, { print(): string }>;
 async function checkGeneric() {
   const row = (await repo.list()).docs[0];

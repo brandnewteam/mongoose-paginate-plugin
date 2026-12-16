@@ -13,6 +13,45 @@ interface Order {
   reviewer: Types.ObjectId;
 }
 
+interface OrderHelpers {
+  active(): this;
+  forCustomer<Q>(this: Q, id: string): Q;
+}
+
+async function genericHelpers<H extends OrderHelpers>(
+  model: PaginateModel<Order, H, { format(): string }>,
+  flag: boolean,
+) {
+  const page = await model.find().lean().paginate();
+  page.docs[0]?.code.toUpperCase();
+  page.docs[0]?._id.toHexString();
+  // @ts-expect-error Plain objects have no instance methods.
+  page.docs[0]?.format();
+  // @ts-expect-error Lean pages do not contain hydrated documents.
+  page.docs[0]?.save();
+
+  const query = model.find().sort('code').lean(true);
+  query.active();
+  // @ts-expect-error Rebuilding the query must preserve the helper's parameter.
+  query.forCustomer(42);
+  const projected = await query.forCustomer('A').paginate({ select: 'code -_id' });
+  projected.docs[0]?.code.toUpperCase();
+  // @ts-expect-error The selection excludes total.
+  projected.docs[0]?.total;
+  // @ts-expect-error The selection explicitly excludes _id.
+  projected.docs[0]?._id;
+
+  const restored = await model.find().forCustomer('A').lean().paginate({ lean: false });
+  restored.docs[0]?.format().toUpperCase();
+  await restored.docs[0]?.save();
+  const dynamic = await model.find().lean(flag).paginate();
+  dynamic.docs[0]?.code.toUpperCase();
+  // @ts-expect-error The page may be lean.
+  dynamic.docs[0]?.save();
+}
+
+void genericHelpers;
+
 type Customer = HydratedDocument<{ name: string }>;
 type Paths = { customer: Customer; reviewer: Customer };
 type CodeOnly = Pick<Order, 'code'>;
