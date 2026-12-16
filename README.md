@@ -18,6 +18,8 @@ Designed as a replacement for `mongoose-paginate-v2`: the same `Model.paginate(q
 - Node.js `>= 20.19.0`
 - Mongoose `^8.0.0 || ^9.0.0`
 
+Two releases have known issues when TypeScript checks dependency declarations. Mongoose 8.3.0 references missing `kareem` types and 9.2.0 declares `UUIDToJSON` twice. Use a newer patch if you encounter either error. Automatic transaction context propagation requires Mongoose 8.4 or later. Earlier 8.x releases support explicit sessions.
+
 ## Installation
 
 ```bash
@@ -73,6 +75,35 @@ const chained = await Order.find({ status: 'open' })
   .populate('customer')
   .paginate({ page: 2, limit: 10 });
 ```
+
+When `lean` is only known at runtime, either in the options or in `.lean(value)`, TypeScript allows both hydrated and plain documents. The same applies to options annotated as `PaginateOptions<IOrder>`.
+
+- Check `'save' in doc` before calling `doc.save()`.
+- Use `const options = { lean: false } satisfies PaginateOptions<IOrder>` to validate fixed options and preserve the literal value of `lean`.
+- An explicit type argument such as `Order.paginate<PaginateHydratedDocument<IOrder>>(filter, options)` overrides inference. TypeScript trusts this type without checking it against the options.
+
+The per-call `lean` option takes precedence over the chained query's setting, including `.setOptions({ lean })`. Both take precedence over `options.lean`. An omitted or `undefined` value preserves the preceding setting. In the absence of a known setting, TypeScript assumes hydrated documents. If global or schema defaults enable lean mode, pass `lean` explicitly to keep the types in sync.
+
+The query helper preserves paths typed with `.populate<Paths>()`. A populated reference can have its own lean setting. For example, `.lean().populate('customer').lean(false)` returns a hydrated parent with a plain customer. Passing `populate` to `paginate()` replaces the chained list. Literal paths requested again retain their declared types. Pass `populate: []` to clear all paths. If the list is only known at runtime, narrow a reference before using its populated fields.
+
+The helper also preserves an explicit `.lean<T>()` shape on document queries when lean stays enabled. Pagination runs a new `find`, so `.transform()` and `.orFail()` only affect the original query.
+
+After `.distinct('code')`, `paginate()` returns matching documents, including those with duplicate codes. Await the original query directly to get the unique codes. Likewise, paginating a count or write query returns matching documents without executing the original operation.
+
+The last `.lean()` setting applies even across `distinct()`. For example, `Order.find().lean().distinct('code').lean(false).paginate()` returns hydrated orders. An explicit `lean` option passed to `paginate()` still takes precedence.
+
+Calling `.lean()` enables lean mode. Passing an explicit `undefined` lets the defaults apply. If the argument is `true | undefined`, narrow the result before calling document methods. When a step can change the type of the page, use the returned query directly or store it in a new variable. For example, `const plain = codes.lean()` keeps the lean setting even when awaiting `codes` and `plain` would both return strings. Mongoose mutates the query, so avoid using an earlier alias after changing its mode.
+
+### Projections
+
+Pagination preserves typed selections and literal projections passed to `.setOptions()`. Use `.select<Pick<IOrder, 'code'>>('code')` for a chained selection that works across Mongoose 8 and 9. A per-call `select` or `projection` replaces the query selection. When both are supplied, the plugin applies `select` after the projection. A projection in `options` replaces the initial projection before that step.
+
+- Literal fields and explicit exclusions such as `_id: 0` are tracked in generic repositories too. Selecting `'address.city'` keeps `address.city` and omits its siblings. The same rule applies to fields inside arrays.
+- With `select: 'code +secret'`, `secret` is optional. Mongoose uses `+` to include a path marked `select: false` in the schema. An ordinary field may still be missing.
+- Use literal projection values such as `0` or `1` for precise types. A dynamic value that can switch between inclusion and exclusion makes affected fields optional. Operators such as `$slice` preserve explicit exclusions.
+- TypeScript cannot determine every field for arbitrary string paths, index signatures or untyped models. Inference for other projections passed directly to `find()` depends on the Mongoose version.
+
+TypeScript can reference `mongoose-paginate-plugin/types` in emitted declarations for exported queries. This entry point is available only for type imports. Import the plugin from `mongoose-paginate-plugin`.
 
 ### JavaScript CommonJS (`checkJs: true` + JSDoc)
 
@@ -135,6 +166,8 @@ Precedence order (highest wins): per-call `options` > chained query options > pe
 
 The chained helper carries over the query's filter, projection, sort, collation, `skip`/`limit`, `lean`, `populate`, and execution options (session, read preference, `maxTimeMS`, `hint`, …). `.transform()` and `.orFail()` are not applied to the paginated result.
 
+It also carries over Mongoose's query safeguards: `sanitizeFilter`, `sanitizeProjection`, `schemaLevelProjections`, `strictQuery` and `translateAliases`. Each one works as far as the installed Mongoose supports it. `sanitizeProjection` needs Mongoose 8.5 and `schemaLevelProjections` needs 8.8. A count-only page (`limit: 0`) applies `sanitizeFilter` from Mongoose 8.24.3 and 9.9.2, the releases where `countDocuments()` started to honour it. Pages that fetch documents sanitize the filter on every supported version.
+
 ```ts
 // Global defaults
 paginate.options = {
@@ -186,6 +219,7 @@ Outside an active transaction, `count` and `find` execute concurrently with `Pro
 - **No module augmentation**: import `PaginateModel`, `PaginateOptions`, `PaginateResult`, etc. from `'mongoose-paginate-plugin'` instead of `'mongoose'`.
 - **Omitted legacy utilities**: `paginateSubDocs` and `PaginationParameters` are intentionally not included (validate/sanitize HTTP query params in your controller layer; numeric strings for `page`, `limit`, and `offset` are parsed automatically).
 - **`forceCountFn` is not supported** and is ignored.
+- **Document types follow `lean`**. If you annotate options as `PaginateOptions<T>`, narrow the document type before using instance methods or preserve the literal option with `satisfies`. See the [TypeScript example](#typescript-esm).
 
 ### Behavior differences
 

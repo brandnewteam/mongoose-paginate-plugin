@@ -6,11 +6,19 @@ import {
 import { isSessionInTransaction, resolveActiveSession } from './session.js';
 import type {
   DefaultCustomLabels,
+  PaginateLeanOptions,
   PaginateOptions,
   PaginateQueryExecutionOptions,
   PaginateResult,
   ReadOptions,
 } from './types.js';
+
+// Schema.options is available at runtime but absent from early Mongoose 8
+// declarations. Only the optional lean default is read by the plugin.
+type BaseModel = Model<any, any, any, any, any, any>;
+export type RuntimeModel = BaseModel & {
+  schema: BaseModel['schema'] & { options?: { lean?: PaginateLeanOptions } };
+};
 
 export interface PaginationMetadata {
   totalDocs: number;
@@ -255,7 +263,7 @@ export function formatPaginateResult<T>(
 }
 
 export async function executePaginate<T = any>(
-  model: Model<any, any, any, any, any, any>,
+  model: RuntimeModel,
   queryFilter: Record<string, unknown> | undefined,
   optionLayers: Array<PaginateOptions | undefined>,
 ): Promise<PaginateResult<T> | Record<string, unknown>> {
@@ -347,7 +355,7 @@ export async function executePaginate<T = any>(
         findQuery.populate(normalized.populate);
       }
     }
-    const schemaLean = model.schema?.options?.lean as boolean | Record<string, unknown> | undefined;
+    const schemaLean = model.schema?.options?.lean;
     const effectiveLean = normalized.lean !== undefined ? normalized.lean : schemaLean;
 
     if (normalized.lean !== undefined) {

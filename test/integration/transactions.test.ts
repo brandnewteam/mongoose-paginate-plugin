@@ -112,13 +112,13 @@ describe('integration: transactions and transactionAsyncLocalStorage', () => {
   });
 
   it('detects active transactions automatically via Mongoose transactionAsyncLocalStorage', async (ctx) => {
-    if (!txSupported) {
+    if (!txSupported || /^8\.[0-3]\./.test(mongoose.version)) {
       ctx.skip();
       return;
     }
 
-    const isolatedMongoose = new mongoose.Mongoose();
-    isolatedMongoose.set('transactionAsyncLocalStorage', true);
+    const settings = { transactionAsyncLocalStorage: true, strictQuery: false };
+    const isolatedMongoose = new mongoose.Mongoose(settings);
 
     const dbName = `mpp_als_${Date.now()}`;
     const conn = await isolatedMongoose

@@ -80,14 +80,30 @@ jobs:
           REQUIRE_TRANSACTIONS: '1'
         run: npm run test:integration
 
+      - name: Build and test the minimum Mongoose ${{ matrix.mongoose }} peer
+        if: matrix.node == '24'
+        env:
+          MONGODB_URI: mongodb://127.0.0.1:27017/?directConnection=true
+          REQUIRE_TRANSACTIONS: '1'
+        run: |
+          # Early Mongoose 8 Cursor types predate Node 24's async disposal types.
+          npm install --no-save "mongoose@${{ matrix.mongoose }}.0.0" @types/node@22
+          npm run build
+          npm run typecheck
+          npm run typecheck:types
+          npm run test:unit
+          npm run test:integration
+
       - name: Stop MongoDB 7 container
         if: always()
         run: docker rm -f mongo7 || true
 
-      - name: Check ESM and CommonJS declarations against the minimum Mongoose 8 peer
+      - name: Check ESM and CommonJS declarations on early and intermediate Mongoose 8
         if: matrix.mongoose == '8' && matrix.node == '24'
         run: |
-          # Mongoose 8.0.0's Cursor predates the async disposal types in Node 24.
-          npm install --no-save mongoose-v8@npm:mongoose@8.0.0 @types/node@22
-          npm run typecheck:mongoose8:strict
-          npm run typecheck:mongoose8
+          # Query gained an extra generic in 8.3.5. The lean mapping changed in 8.7.2.
+          for version in 8.0.0 8.3.5 8.7.2 8.8.4; do
+            npm install --no-save "mongoose-v8@npm:mongoose@$version" @types/node@22
+            npm run typecheck:mongoose8:strict
+            npm run typecheck:mongoose8
+          done
