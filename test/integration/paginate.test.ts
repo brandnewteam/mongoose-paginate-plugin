@@ -536,6 +536,18 @@ describe('integration: Model.paginate and Query.prototype.paginate against Mongo
     }
   });
 
+  it('keeps metadata out of lean results when a typed selection names every schema field but excludes _id', async () => {
+    const query = Book.find({ pages: 110 })
+      .select<IBook>('title author category pages published rating deleted -_id').lean();
+    const page = await query.paginate();
+    const direct = await query;
+    for (const book of [direct[0], page.docs[0]]) {
+      expect(book).toHaveProperty('title', 'book 01');
+      expect(book).not.toHaveProperty('_id');
+      expect(book).not.toHaveProperty('__v');
+    }
+  });
+
   it('merges lean independently of projection and population', async () => {
     const projected = await Book.find({}, { title: 1, _id: 0 }).paginate({ lean: true });
     expect(projected.docs[0]).toEqual({ title: expect.any(String) });

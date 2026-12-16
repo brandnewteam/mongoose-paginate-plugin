@@ -117,6 +117,26 @@ async function check(lean: boolean) {
   // @ts-expect-error The inline declaration still has a numeric total.
   (await library.inlineRequired.lean()).total.toUpperCase();
 
+  const line = (await library.selected.lean())[0];
+  line.code.toUpperCase();
+  // @ts-expect-error The typed selection explicitly excluded _id.
+  line._id;
+  // @ts-expect-error Only code was selected.
+  line.__v;
+  const pageLine = (await library.selected.lean().paginate()).docs[0];
+  pageLine.code.toUpperCase();
+  // @ts-expect-error Paginating the same query must preserve the exclusion.
+  pageLine._id;
+  // @ts-expect-error Inheriting lean must not restore the version key.
+  pageLine.__v;
+  (await library.selected.paginate({ select: 'code' })).docs[0]._id.toHexString();
+  const populatedLine = (await library.selectedWithCustomer.lean(true))[0];
+  populatedLine.customer.name.toUpperCase();
+  // @ts-expect-error The projection excludes _id even with all schema keys present.
+  populatedLine._id;
+  // @ts-expect-error A populated path must not restore __v either.
+  populatedLine.__v;
+
   const custom = await library.query.paginate<{ items: typeof rows }>({ customLabels: { docs: 'items' } });
   custom.items[0].format();
   // @ts-expect-error Custom labels replace the default result.

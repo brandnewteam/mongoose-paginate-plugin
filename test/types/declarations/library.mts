@@ -48,6 +48,16 @@ export const inline = InlineMethods.find();
 export const inlineRequired = InlineMethods.findOne().orFail();
 export const inlineSchema = InlineSchema.find();
 
+// The selection has every schema field, just like an unprojected query
+// emitted by a Mongoose version that adds _id and __v only at lean().
+interface Line { code: string }
+declare const Lines: PaginateModel<Line>;
+export const selected = Lines.find().select<Line>('code -_id');
+export const selectedWithCustomer = Shipments.find().populate<{ customer: { name: string } }>('customer')
+  .select<Omit<Shipment, 'customer'> & { customer: { name: string } }>({
+    code: 1, total: 1, address: 1, customer: 1, _id: 0,
+  });
+
 export class Repository<T extends { code: string }, M> {
   constructor(private readonly model: PaginateModel<T, {}, M>) {}
 

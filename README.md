@@ -98,6 +98,7 @@ Calling `.lean()` enables lean mode. Passing an explicit `undefined` lets the de
 
 Pagination preserves typed selections and literal projections passed to `.setOptions()`. Use `.select<Pick<IOrder, 'code'>>('code')` for a chained selection that works across Mongoose 8 and 9. A per-call `select` or `projection` replaces the query selection. When both are supplied, the plugin applies `select` after the projection. A projection in `options` replaces the initial projection before that step.
 
+- A typed selection such as `.select<Pick<IOrder, 'code'>>('code -_id')` excludes `_id` from lean results and pages, even if `code` is the only schema field. Include `__v` in the selection and its type if you need the version key. For a dynamic array of field names, TypeScript cannot guarantee that the array omits `-_id`.
 - Literal fields and explicit exclusions such as `_id: 0` are tracked in generic repositories too. Selecting `'address.city'` keeps `address.city` and omits its siblings. The same rule applies to fields inside arrays.
 - With `select: 'code +secret'`, `secret` is optional. Mongoose uses `+` to include a path marked `select: false` in the schema. An ordinary field may still be missing.
 - Use literal projection values such as `0` or `1` for precise types. A dynamic value that can switch between inclusion and exclusion makes affected fields optional. Operators such as `$slice` preserve explicit exclusions.

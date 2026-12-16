@@ -49,6 +49,24 @@ async function projection() {
   original.docs[0]?._id;
 
   const selected = Orders.find().select<CodeOnly>('code');
+  (await selected.lean().paginate()).docs[0]?._id.toHexString();
+  const allFields = Orders.find().select<Order>('code total -_id customer reviewer');
+  (await allFields)[0]?.format();
+  const direct = (await allFields.lean())[0];
+  direct?.total.toFixed();
+  // @ts-expect-error Selecting every schema field still excludes _id here.
+  direct?._id;
+  // @ts-expect-error The inclusive selection did not request the version key.
+  direct?.__v;
+  const explicit = await Orders.find().select<CodeOnly & { _id: Types.ObjectId; __v: number }>('code __v').lean();
+  explicit[0]?._id.toHexString();
+  explicit[0]?.__v.toFixed();
+  const byName = Orders.find().select<CodeOnly>(['code']);
+  (await byName.paginate()).docs[0]?._id.toHexString();
+  const byList = Orders.find().select<Order>(['code', '-_id', 'total', 'customer', 'reviewer']);
+  // @ts-expect-error The exclusion can appear in the middle of an array.
+  (await byList.lean())[0]?._id;
+
   const cleared = await selected.paginate({ populate: [], lean: false });
   cleared.docs[0]?.save();
   cleared.docs[0]?.format();

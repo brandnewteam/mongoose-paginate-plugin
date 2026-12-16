@@ -198,8 +198,9 @@ type OwnRaw<Q, Raw, Hydrated, Shape = QueryParts<Q>['raw']> =
 // model's raw type and no longer to the lean result, so a raw type written by
 // an older version would lose both. Give the model's own document, and one
 // with populated paths, the keys that the installed version adds to its model.
-// A typed selection stays as written. Check for populated paths first: the
-// comparison of keys stays unresolved in generic code.
+// Apply the query's projection afterwards, including typed selections.
+// Check for populated paths first: the comparison of keys stays unresolved
+// in generic code.
 type LeanRaw<Q, Raw, Hydrated, Shape = QueryParts<Q>['raw'], Own = ModelRaw<Raw, Hydrated>> =
   Same<Shape> extends Same<Own> ? Shape
   : Same<Shape> extends Same<Raw> ? Own
@@ -551,10 +552,23 @@ type RepopulatedQuery<
 > = [Keys] extends [never] ? Q : PopulatedQuery<Q, Pick<Raw, Keys>, Mode<Q>,
   Omit<Flags, Keys> & { [K in Keys]: LeanFlag<PathLean<P, K>, Mode<Q>> }>;
 
-type SelectedQuery<Q, Raw, Selection> = [keyof Selection] extends [never] ? Q
+type SelectArgument<Raw> = Parameters<Query<unknown, Raw>['select']>[0];
+type SelectFields<Raw> = { [K in keyof Raw]?: unknown };
+type MayExcludeId =
+  | `${'' | `${string} `}-_id${'' | ` ${string}`}`
+  | { _id: 0 | false }
+  | readonly string[];
+
+// A typed selection can contain every schema field and still omit metadata.
+// Keep those exclusions in the projection so neither ModelRaw nor
+// GetLeanResultType can add the keys back when lean() runs in another project.
+type SelectedQuery<Q, Raw, Fields, HiddenId extends '_id' = never,
+  Hidden extends PropertyKey = HiddenId | Exclude<'__v', keyof Fields>,
+> = [keyof Fields] extends [never] ? Q
   : QueryWithResult<Q,
-      FindResult<Q, Project<QueryItem<QueryResult<Q>>, Exclude<keyof Raw, keyof Selection>>>,
-      Mode<Q>, LeanShape<Q>, Selection>;
+      FindResult<Q, Project<QueryItem<QueryResult<Q>>, Exclude<keyof Raw, keyof Fields> | Hidden>>,
+      Mode<Q>, LeanShape<Q>, Fields, QueryParts<Q>['op'], State<Q>['mapped'],
+      State<Q>['pathFlags'], Omit<Selection<State<Q>['projection']>, Hidden> & Record<Hidden, 0>>;
 
 type ChainedFind<Q, Raw, Hydrated, Op, O, Flag = LeanFlag<Option<O, 'lean'>, Mode<Q>>,
   Doc = QueryRow<Q, Raw, Hydrated, {}, LeanFlag<Flag, false>>> =
@@ -621,15 +635,31 @@ export interface PaginateQueryHelpers<
   // overload keeps `Selection` from being inferred from an assignment target.
   select<Q extends AnyQuery>(
     this: Q,
-    selection: Parameters<Query<unknown, TRawDocType>['select']>[0],
+    selection: SelectArgument<TRawDocType>,
     _?: null,
   ): Q;
 
-  select<Selection extends { [K in keyof TRawDocType]?: unknown } = {}, Q extends AnyQuery = Extract<this, AnyQuery>>(
+  // MongoDB includes _id by default. Once the caller supplies Fields,
+  // TypeScript cannot infer a second type argument for the literal selection.
+  // Recognize arrays of known fields before handling arrays that may contain
+  // '-_id' at any position.
+  select<Fields extends SelectFields<TRawDocType>, Q extends AnyQuery = Extract<this, AnyQuery>>(
     this: Q,
-    selection: Parameters<Query<unknown, TRawDocType>['select']>[0],
+    selection: SelectArgument<TRawDocType> & readonly (keyof TRawDocType | '_id' | '__v')[],
     _?: null,
-  ): SelectedQuery<Q, TRawDocType, Selection>;
+  ): SelectedQuery<Q, TRawDocType, Fields>;
+
+  select<Fields extends SelectFields<TRawDocType>, Q extends AnyQuery = Extract<this, AnyQuery>>(
+    this: Q,
+    selection: SelectArgument<TRawDocType> & MayExcludeId,
+    _?: null,
+  ): SelectedQuery<Q, TRawDocType, Fields, '_id'>;
+
+  select<Fields extends SelectFields<TRawDocType> = {}, Q extends AnyQuery = Extract<this, AnyQuery>>(
+    this: Q,
+    selection: SelectArgument<TRawDocType>,
+    _?: null,
+  ): SelectedQuery<Q, TRawDocType, Fields>;
 
   // An untyped populate only needs to update previously typed paths.
   populate<Q extends AnyQuery, const P extends PaginatePopulate>(
