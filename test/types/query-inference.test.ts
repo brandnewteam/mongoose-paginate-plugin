@@ -1,5 +1,10 @@
-import type { HydratedDocument, Query, QueryOptions, Types } from 'mongoose';
-import type { PaginateModel, PaginateOptions } from 'mongoose-paginate-plugin';
+import type { HydratedDocument, Model, Query, QueryOptions, Types } from 'mongoose';
+import type {
+  PaginateHydratedDocument,
+  PaginateModel,
+  PaginateOptions,
+  PaginateResult,
+} from 'mongoose-paginate-plugin';
 
 interface Order {
   code: string;
@@ -12,6 +17,11 @@ type Customer = HydratedDocument<{ name: string }>;
 type Paths = { customer: Customer; reviewer: Customer };
 type CodeOnly = Pick<Order, 'code'>;
 declare const Orders: PaginateModel<Order, {}, { format(): string }>;
+
+// Consumer declarations must be able to name the state carried by the query.
+export const ordersQuery = Orders.find();
+export const codesQuery = Orders.find().lean().distinct('code').orFail().lean(false);
+export const projectedQuery = Orders.find().setOptions({ lean: true, projection: { code: 1, _id: 0 } });
 
 async function projection() {
   const query = Orders.find({}, { code: 1, _id: 0 });
@@ -112,6 +122,20 @@ async function replacement(flag: boolean, opts: { populate: string[]; lean?: fal
   captured.docs[0]?.customer.save();
   const repopulated = await capturedQuery.paginate({ lean: false, populate: 'customer' });
   repopulated.docs[0]?.customer.save();
+  const updated = Orders.find().populate<Paths>(['customer', 'reviewer'])
+    .populate({ path: 'customer', options: { lean: true } });
+  const refreshed = await updated.paginate();
+  refreshed.docs[0]?.save();
+  refreshed.docs[0]?.customer.name.toUpperCase();
+  refreshed.docs[0]?.reviewer.save();
+  // @ts-expect-error The second populate replaces the customer's original options.
+  refreshed.docs[0]?.customer.save();
+  // @ts-expect-error The direct query uses the same replacement.
+  (await updated)[0]?.customer.save();
+  const restored = await updated.populate({ path: 'customer', options: { lean: false } }).paginate({ lean: true });
+  restored.docs[0]?.customer.save();
+  // @ts-expect-error Only the customer opted out of lean.
+  restored.docs[0]?.reviewer.save();
   const separate = await query.paginate({
     lean: false,
     populate: [{ path: 'customer', options: { lean: true } }, 'reviewer'],
@@ -220,7 +244,7 @@ async function distinctOptions(...args: SupportsOptions extends true ? [{ lean: 
   void [values, queryUsesOptions, modelUsesOptions];
 }
 
-async function repository<T extends { code: string }>(model: PaginateModel<T>, flag: boolean) {
+async function repository<T extends { code: string; total: number }>(model: PaginateModel<T>, flag: boolean) {
   const one = await model.findOne().paginate();
   one.docs[0]?.code.toUpperCase();
   one.docs[0]?.save();
@@ -232,6 +256,36 @@ async function repository<T extends { code: string }>(model: PaginateModel<T>, f
   distinct.docs[0]?.code.toUpperCase();
   // @ts-expect-error A lean page has no save method.
   distinct.docs[0]?.save();
+
+  // Named projections also work when T is still a type parameter.
+  const selected = await model.paginate({}, { select: 'code' });
+  selected.docs[0]?.code.toUpperCase();
+  selected.docs[0]?.save();
+  // @ts-expect-error Even a known field in the constraint can be excluded.
+  selected.docs[0]?.total.toFixed();
+  const chained = await model.find().paginate({ select: 'code', lean: true });
+  chained.docs[0]?.code.toUpperCase();
+  // @ts-expect-error A projected lean document has no save method.
+  chained.docs[0]?.save();
+  // @ts-expect-error Only code was requested.
+  chained.docs[0]?.total.toFixed();
+  const filtered = await model.findOne({}, { code: 1, _id: 0 }).paginate();
+  filtered.docs[0]?.code.toUpperCase();
+  filtered.docs[0]?.save();
+  // @ts-expect-error The projection explicitly excludes _id.
+  filtered.docs[0]?._id;
+  // @ts-expect-error The projection omits total.
+  filtered.docs[0]?.total;
+  const populated = await model.find().populate('customer').paginate();
+  populated.docs[0]?.code.toUpperCase();
+  populated.docs[0]?.save();
+  const byId = await model.findById('id').paginate();
+  byId.docs[0]?.code.toUpperCase();
+  byId.docs[0]?.save();
+  const where = await model.where('code').equals('x').paginate({ lean: flag });
+  where.docs[0]?.code.toUpperCase();
+  // @ts-expect-error The flag can enable lean on a query created by where().
+  where.docs[0]?.save();
 }
 
 async function executionOptions(flag: boolean, options: QueryOptions<Order>) {
@@ -266,6 +320,283 @@ async function executionOptions(flag: boolean, options: QueryOptions<Order>) {
   projected.docs[0]?.save();
   // @ts-expect-error Both branches omit _id.
   projected.docs[0]?._id;
+
+  const setter = Orders.find().setOptions({ lean: true, projection: { code: 1, _id: 0 } });
+  const direct = (await setter)[0];
+  direct?.code.toUpperCase();
+  // @ts-expect-error The original query omits total.
+  direct?.total;
+  // @ts-expect-error The original query explicitly excludes _id.
+  direct?._id;
+  // @ts-expect-error The original query is lean.
+  direct?.save();
+  const rebuilt = await setter.paginate();
+  rebuilt.docs[0]?.code.toUpperCase();
+  // @ts-expect-error The projection also applies to the new find.
+  rebuilt.docs[0]?.total;
+  // @ts-expect-error The new find also excludes _id.
+  rebuilt.docs[0]?._id;
+  // @ts-expect-error An inclusive projection also omits the native version key.
+  rebuilt.docs[0]?.__v;
+  const nested = await Orders.paginate({}, {
+    projection: { total: 1 }, options: { projection: { code: 1, _id: 0 } }, lean: true,
+  });
+  nested.docs[0]?.code.toUpperCase();
+  // @ts-expect-error setOptions replaces the initial projection.
+  nested.docs[0]?.total;
+  // @ts-expect-error The execution options also exclude _id.
+  nested.docs[0]?._id;
+  const hydrated = await setter.lean(false).paginate();
+  hydrated.docs[0]?.format();
+  // @ts-expect-error Reverting to hydrated documents preserves the projection.
+  hydrated.docs[0]?.total;
+  const changed = await setter.paginate({ select: 'total' });
+  changed.docs[0]?.total.toFixed();
+  changed.docs[0]?._id.toHexString();
+  // @ts-expect-error A per-call selection replaces the projection.
+  changed.docs[0]?.code;
+  const onlyProjection = Orders.find().setOptions({ projection: { total: 0 } });
+  (await onlyProjection)[0]?.save();
+  // @ts-expect-error No lean flag is required to apply the projection.
+  (await onlyProjection.lean().paginate()).docs[0]?.total;
+}
+
+interface Shipment {
+  code: string;
+  total: number;
+  secret: string;
+  address: { city: string; zip: string };
+  items: { sku: string; price: number }[];
+  customer: Types.ObjectId;
+}
+type ShipmentMethods = { format(): string };
+type ShipmentDoc = PaginateHydratedDocument<Shipment, {}, ShipmentMethods>;
+declare const Shipments: PaginateModel<Shipment, {}, ShipmentMethods>;
+declare const Customers: Model<{ name: string }>;
+
+// A query is often built step by step in one variable. Every step that keeps
+// the result type has to stay assignable to it.
+async function reassignment(flag: boolean): Promise<PaginateResult<ShipmentDoc>> {
+  let query = Shipments.find();
+  query = query.sort({ code: 1 });
+  query = query.populate('customer');
+  query = query.populate({ path: 'customer', select: 'name' });
+  query = query.populate('customer', 'name', Customers);
+  query = query.find({ code: 'x' });
+  query = query.select('code');
+  query = query.orFail();
+  query = query.setOptions({ maxTimeMS: 5 });
+  if (flag) query = query.lean(false);
+  const docs: ShipmentDoc[] = await query;
+  void docs;
+
+  let single = Shipments.findOne();
+  single = single.populate('customer');
+  single = single.findOne({ code: 'x' });
+  let plain = Shipments.find().lean();
+  plain = plain.populate('customer');
+  plain = plain.find({});
+  plain = plain.lean();
+  let native = Shipments.where('code').equals('x');
+  native = native.populate('customer');
+  void [single, plain, native];
+
+  // An annotation on the page must not be used to infer the options.
+  const page: PaginateResult<ShipmentDoc> = await query.paginate();
+  const withOptions: PaginateResult<ShipmentDoc> = await Shipments.find().paginate({ page: 1, limit: 5 });
+  void [page, withOptions];
+  // @ts-expect-error The annotation cannot turn a lean page into documents.
+  const lean: PaginateResult<ShipmentDoc> = await Shipments.find().lean().paginate();
+  void lean;
+  return Shipments.find().sort('code').paginate();
+}
+
+async function changedMode(flag: boolean) {
+  let hydrated = Orders.find();
+  hydrated = hydrated.lean(false);
+  (await hydrated.paginate({ options: { lean: true } })).docs[0]?.save();
+
+  let distinct = Orders.find().distinct('code');
+  distinct = distinct.lean(false);
+  (await distinct.paginate({ options: { lean: true } })).docs[0]?.format();
+  let counted = Orders.find().countDocuments();
+  counted = counted.lean(false);
+  (await counted.paginate({ options: { lean: true } })).docs[0]?.save();
+  let transformedCount = Orders.find().transform(rows => rows.length);
+  transformedCount = transformedCount.lean(false);
+  (await transformedCount.paginate({ options: { lean: true } })).docs[0]?.save();
+
+  let codes = Orders.distinct('code');
+  const plain = codes.lean();
+  const values: string[] = await plain;
+  (await plain.paginate()).docs[0]?.code.toUpperCase();
+  // @ts-expect-error Enabling lean changes the page even when the direct result is still string[].
+  codes = plain;
+  // @ts-expect-error The lean page has no save method.
+  (await plain.paginate()).docs[0]?.save();
+
+  let count = Orders.find().countDocuments();
+  const enabled = count.setOptions({ lean: true });
+  const total: number = await enabled;
+  // @ts-expect-error The original query variable only represents hydrated pages.
+  count = enabled;
+  // @ts-expect-error The new query now produces lean pages.
+  (await enabled.paginate()).docs[0]?.save();
+
+  let mapped = Orders.find().transform(rows => rows.map(row => row.code));
+  const conditional = mapped.lean(flag);
+  const transformed: string[] = await conditional;
+  // @ts-expect-error A boolean flag can also enable lean.
+  mapped = conditional;
+  // @ts-expect-error The page may be lean even though the transformation returns strings.
+  (await conditional.paginate()).docs[0]?.save();
+  void [values, total, transformed];
+}
+
+async function projectionForms(flag: boolean) {
+  // Values that are not literals cannot tell an inclusion from an exclusion.
+  const hidden = { secret: 0 };
+  const fromVariable = await Shipments.paginate({}, { projection: hidden });
+  fromVariable.docs[0]?.code?.toUpperCase();
+  fromVariable.docs[0]?.format();
+  // @ts-expect-error A number is too wide to guarantee the exclusion of secret.
+  fromVariable.docs[0]?.secret.toUpperCase();
+  const dynamic = await Shipments.find().paginate({ projection: { secret: flag ? 0 : 1 }, lean: true });
+  dynamic.docs[0]?.code?.toUpperCase();
+  // @ts-expect-error When secret is the only field included, code is missing.
+  dynamic.docs[0]?.code.toUpperCase();
+  const choice = await Shipments.paginate({}, { lean: true, select: flag ? 'code' : 'total' });
+  // @ts-expect-error The selection may include only total.
+  choice.docs[0]?.code.toUpperCase();
+  for (const doc of choice.docs) {
+    if ('code' in doc) doc.code.toUpperCase();
+    else doc.total.toFixed();
+  }
+  const sliced = await Shipments.find().paginate({ projection: { items: { $slice: 5 } }, lean: true });
+  sliced.docs[0]?.code.toUpperCase();
+  const excluded = await Shipments.paginate({}, {
+    lean: true, projection: { _id: 0, secret: 0, items: { $slice: 1 } },
+  });
+  excluded.docs[0]?.code.toUpperCase();
+  excluded.docs[0]?.items[0]?.price.toFixed();
+  // @ts-expect-error $slice leaves explicit exclusions in place.
+  excluded.docs[0]?.secret;
+  // @ts-expect-error This also applies to _id.
+  excluded.docs[0]?._id;
+  const scored = await Shipments.paginate({}, {
+    projection: { score: { $meta: 'textScore' } },
+    sort: { score: { $meta: 'textScore' } },
+  });
+  scored.docs[0]?.code.toUpperCase();
+
+  // A nested path keeps its parent field.
+  const nested = await Shipments.paginate({}, { select: 'address.city code', lean: true });
+  nested.docs[0]?.address.city.toUpperCase();
+  // @ts-expect-error A sibling of the selected field is not fetched.
+  nested.docs[0]?.address.zip;
+  // @ts-expect-error Other top-level fields are still removed.
+  nested.docs[0]?.total;
+  const nestedObject = await Shipments.find().paginate({ projection: { 'address.city': 1 } });
+  nestedObject.docs[0]?.address.city.toUpperCase();
+  nestedObject.docs[0]?.format();
+  // @ts-expect-error Only the address was selected.
+  nestedObject.docs[0]?.code;
+  const nestedExclusion = await Shipments.paginate({}, { select: '-address.zip -secret', lean: true });
+  nestedExclusion.docs[0]?.address.city.toUpperCase();
+  // @ts-expect-error The path is excluded inside the parent.
+  nestedExclusion.docs[0]?.address.zip;
+  // @ts-expect-error A top-level exclusion still applies.
+  nestedExclusion.docs[0]?.secret;
+  const direct = await Shipments.find({}, { _id: 0, 'items.sku': 1 });
+  direct[0]?.items[0]?.sku.toUpperCase();
+  // @ts-expect-error The projection applies to each array element.
+  direct[0]?.items[0]?.price;
+  // @ts-expect-error The direct query follows the same projection.
+  direct[0]?.code;
+  const list = await Shipments.find().paginate({ lean: true, projection: { 'items.sku': 1 } });
+  list.docs[0]?.items[0]?.sku.toUpperCase();
+  // @ts-expect-error The lean array also contains only the requested field.
+  list.docs[0]?.items[0]?.price;
+
+  // "+" can add a schema-excluded field, but never starts an inclusion.
+  const forced = await Shipments.paginate({}, { select: 'code +secret', lean: true });
+  forced.docs[0]?.secret?.toUpperCase();
+  // @ts-expect-error An ordinary field is not forced into the selection.
+  forced.docs[0]?.secret.toUpperCase();
+  // @ts-expect-error The selection is still inclusive.
+  forced.docs[0]?.total;
+  const onlyForced = await Shipments.paginate({}, { select: '+secret', lean: true });
+  onlyForced.docs[0]?.total.toFixed();
+
+  // The plugin applies both options to the new find.
+  const both = await Shipments.paginate({}, { select: 'code', projection: { total: 1 } });
+  both.docs[0]?.total.toFixed();
+  both.docs[0]?.code.toUpperCase();
+  // @ts-expect-error Both options contribute to an inclusive projection.
+  both.docs[0]?.secret;
+  const chained = await Shipments.find().paginate({ select: 'code', projection: { total: 1, _id: 0 }, lean: true });
+  chained.docs[0]?.total.toFixed();
+  chained.docs[0]?.code.toUpperCase();
+  // @ts-expect-error The explicit _id exclusion survives the select.
+  chained.docs[0]?._id;
+  // @ts-expect-error No other fields are included.
+  chained.docs[0]?.secret;
+}
+
+interface Indexed {
+  [key: string]: unknown;
+  code: string;
+}
+declare const Untyped: PaginateModel;
+declare const AnyModel: PaginateModel<any>;
+declare const IndexedModel: PaginateModel<Indexed>;
+
+// Fields cannot be removed by name from a loosely typed model.
+async function looseModels() {
+  (await Untyped.paginate({}, { select: 'code' })).docs[0]?.code.anything;
+  (await AnyModel.paginate({}, { projection: { code: 1 }, lean: true })).docs[0]?.code;
+  (await AnyModel.find().paginate({ select: 'code' })).docs[0]?.code.anything;
+  (await AnyModel.find({}, { code: 1, _id: 0 }))[0]?.code.anything;
+  (await IndexedModel.paginate({}, { select: 'code' })).docs[0]?.code.toUpperCase();
+  const plain = await IndexedModel.find().paginate({ select: '-other', lean: true });
+  plain.docs[0]?.code.toUpperCase();
+  // @ts-expect-error Lean is still tracked for these models.
+  plain.docs[0]?.save();
+}
+
+async function leanValues(options: boolean | Record<string, unknown>, optional?: boolean, off?: false, on?: true) {
+  (await Shipments.find().lean(off))[0]?.format();
+  (await Shipments.find().lean(off).paginate()).docs[0]?.save();
+  (await Shipments.distinct('code').lean(off).paginate()).docs[0]?.format();
+  const possible = await Shipments.find().lean(on).paginate();
+  // @ts-expect-error A true flag enables lean.
+  possible.docs[0]?.save();
+  for (const doc of possible.docs) {
+    if ('save' in doc) doc.save();
+  }
+  const explicit = await Shipments.find().lean(undefined).paginate();
+  explicit.docs[0]?.save();
+  // @ts-expect-error Calling lean without arguments enables lean.
+  (await Shipments.find().lean().paginate()).docs[0]?.save();
+  const page = await Shipments.find().lean(options).paginate();
+  // @ts-expect-error An options object enables lean.
+  page.docs[0]?.save();
+  for (const doc of page.docs) {
+    if ('save' in doc) doc.format();
+  }
+  const either = await Shipments.find().lean(optional ? { virtuals: true } : false).paginate();
+  // @ts-expect-error One of the two values enables lean.
+  either.docs[0]?.format();
+  const unset = await Shipments.find().lean(optional).paginate();
+  // @ts-expect-error The flag may be true.
+  unset.docs[0]?.format();
+
+  const withModel = await Shipments.find()
+    .populate<{ customer: { name: string } }>('customer', 'name', Customers)
+    .paginate();
+  withModel.docs[0]?.customer.name.toUpperCase();
+  withModel.docs[0]?.format();
 }
 
 void [projection, replacement, transformations, operations, distinctOptions, repository, executionOptions];
+void [reassignment, changedMode, projectionForms, looseModels, leanValues];

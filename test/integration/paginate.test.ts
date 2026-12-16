@@ -553,6 +553,101 @@ describe('integration: Model.paginate and Query.prototype.paginate against Mongo
     }
   });
 
+  it('uses the last populate options for each path on both the page and the direct query', async () => {
+    for (const lean of [true, false]) {
+      const byAuthor = Book.find({ pages: 110 })
+        .populate<{ author: mongoose.HydratedDocument<IAuthor> }>({ path: 'author', options: { lean: !lean } })
+        .populate({ path: 'author', options: { lean } });
+      const page = await byAuthor.paginate();
+      const direct = await byAuthor;
+      for (const book of [page.docs[0], direct[0]]) {
+        expect(book).toBeInstanceOf(Book);
+        expect(book?.author.name).toBe('Ada Lovelace');
+        expect(book?.author instanceof Author).toBe(!lean);
+      }
+    }
+  });
+
+  it('retains the setOptions projection until the page supplies a replacement', async () => {
+    const query = Book.find({ pages: 110 }).setOptions({ lean: true, projection: { title: 1, _id: 0 } });
+    expect((await query.paginate()).docs).toEqual([{ title: 'book 01' }]);
+    const hydrated = await query.paginate({ lean: false });
+    expect(hydrated.docs[0]).toBeInstanceOf(Book);
+    expect(hydrated.docs[0]?.toObject()).toEqual({ title: 'book 01' });
+    const changed = await query.paginate({ select: 'pages' });
+    expect(changed.docs[0]).toHaveProperty('pages', 110);
+    expect(changed.docs[0]).toHaveProperty('_id');
+    expect(changed.docs[0]).not.toHaveProperty('title');
+    expect(await query).toEqual([{ title: 'book 01' }]);
+    const nested = await Book.paginate({ pages: 110 }, {
+      projection: { pages: 1 }, options: { projection: { title: 1, _id: 0 } }, lean: true,
+    });
+    expect(nested.docs).toEqual([{ title: 'book 01' }]);
+  });
+
+  it('combines select with projection and only forces paths excluded by the schema', async () => {
+    const filter = { pages: 110 };
+    const combined = await Book.find(filter).paginate({
+      select: 'title', projection: { pages: 1, _id: 0 }, lean: true,
+    });
+    expect(combined.docs).toEqual([{ title: 'book 01', pages: 110 }]);
+    const ordinary = await Book.paginate(filter, { select: 'title +pages', lean: true });
+    expect(ordinary.docs[0]).not.toHaveProperty('pages');
+    const hidden = await Book.paginate(filter, { select: 'title +deleted', lean: true });
+    expect(hidden.docs[0]).toHaveProperty('deleted', false);
+    for (const flag of [false, true]) {
+      const { docs } = await Book.find(filter).paginate({ lean: true, projection: { pages: flag ? 0 : 1 } });
+      expect(docs[0]?.title).toBe(flag ? 'book 01' : undefined);
+      expect(docs[0]?.pages).toBe(flag ? undefined : 110);
+    }
+  });
+
+  it('projects nested fields and array elements while preserving exclusions alongside $slice', async () => {
+    interface Parcel {
+      code: string;
+      address: { city: string; zip: string };
+      items: { sku: string; price: number }[];
+    }
+    const schema = new Schema<Parcel>({
+      code: String, address: { city: String, zip: String }, items: [{ sku: String, price: Number }],
+    });
+    schema.plugin(paginate);
+    const Parcels = connection.model<Parcel, PaginateModel<Parcel>>('Parcel', schema);
+    await Parcels.create({
+      code: 'A', address: { city: 'Roma', zip: '00100' },
+      items: [{ sku: 'A1', price: 5 }, { sku: 'A2', price: 8 }],
+    });
+    const included = await Parcels.paginate({}, { lean: true, select: 'address.city' });
+    expect(included.docs[0]?.address).toEqual({ city: 'Roma' });
+    const excluded = await Parcels.find().paginate({ lean: true, select: '-address.zip' });
+    expect(excluded.docs[0]?.address).toEqual({ city: 'Roma' });
+    const list = await Parcels.find().paginate({ lean: true, projection: { 'items.sku': 1 } });
+    expect(list.docs[0]?.items).toEqual([{ sku: 'A1' }, { sku: 'A2' }]);
+    const sliced = await Parcels.paginate({}, { lean: true, projection: { _id: 0, code: 0, items: { $slice: 1 } } });
+    expect(sliced.docs[0]).not.toHaveProperty('code');
+    expect(sliced.docs[0]).not.toHaveProperty('_id');
+    expect(sliced.docs[0]?.address.city).toBe('Roma');
+    expect(sliced.docs[0]?.items).toHaveLength(1);
+  });
+
+  it('distinguishes an omitted lean argument from undefined and preserves the mode across operations', async () => {
+    const filter = { pages: 110 };
+    const codes = Book.distinct('title', filter).lean();
+    expect((await codes.paginate()).docs[0]).not.toHaveProperty('save');
+    expect(await codes).toEqual(['book 01']);
+    const count = Book.find(filter).countDocuments().setOptions({ lean: true });
+    expect((await count.paginate()).docs[0]).not.toHaveProperty('save');
+    expect(await count).toBe(1);
+    let distinct = Book.find(filter).distinct('title');
+    distinct = distinct.lean(false);
+    expect((await distinct.paginate({ options: { lean: true } })).docs[0]).toBeInstanceOf(Book);
+    for (const flag of [undefined, false, true]) {
+      const mapped = Book.find(filter).transform(rows => rows.map(row => row.title)).lean(flag);
+      expect((await mapped.paginate()).docs[0] instanceof Book).toBe(flag !== true);
+      expect(await mapped).toEqual(['book 01']);
+    }
+  });
+
   it('applies execution options before chained and per-call lean', async () => {
     const options = { lean: true };
     const fromStatic = await Book.paginate({}, { options });

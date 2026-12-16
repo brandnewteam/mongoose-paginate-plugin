@@ -76,7 +76,7 @@ const chained = await Order.find({ status: 'open' })
   .paginate({ page: 2, limit: 10 });
 ```
 
-When `lean` is a runtime boolean, either in the options or in `.lean(flag)`, TypeScript allows both hydrated and plain documents. The same applies to options annotated as `PaginateOptions<IOrder>`.
+When `lean` is only known at runtime, either in the options or in `.lean(value)`, TypeScript allows both hydrated and plain documents. The same applies to options annotated as `PaginateOptions<IOrder>`.
 
 - Check `'save' in doc` before calling `doc.save()`.
 - Use `const options = { lean: false } satisfies PaginateOptions<IOrder>` to validate fixed options and preserve the literal value of `lean`.
@@ -92,9 +92,18 @@ After `.distinct('code')`, `paginate()` returns matching documents, including th
 
 The last `.lean()` setting applies even across `distinct()`. For example, `Order.find().lean().distinct('code').lean(false).paginate()` returns hydrated orders. An explicit `lean` option passed to `paginate()` still takes precedence.
 
-Pagination preserves the fields in a typed projection. Use `.select<Pick<IOrder, 'code'>>('code')` for a projection that works across Mongoose 8 and 9. A per-call `select` or `projection` replaces that selection. Literal top-level fields and explicit `_id` exclusions are tracked. More complex projections passed to `find()` depend on the installed Mongoose version.
+Calling `.lean()` enables lean mode. Passing an explicit `undefined` lets the defaults apply. If the argument is `true | undefined`, narrow the result before calling document methods. When a step can change the type of the page, use the returned query directly or store it in a new variable. For example, `const plain = codes.lean()` keeps the lean setting even when awaiting `codes` and `plain` would both return strings. Mongoose mutates the query, so avoid using an earlier alias after changing its mode.
 
-TypeScript can reference `mongoose-paginate-plugin/types` in emitted declarations for exported queries. This entry point is for types only. Import the plugin from `mongoose-paginate-plugin`.
+### Projections
+
+Pagination preserves typed selections and literal projections passed to `.setOptions()`. Use `.select<Pick<IOrder, 'code'>>('code')` for a chained selection that works across Mongoose 8 and 9. A per-call `select` or `projection` replaces the query selection. When both are supplied, the plugin applies `select` after the projection. A projection in `options` replaces the initial projection before that step.
+
+- Literal fields and explicit exclusions such as `_id: 0` are tracked in generic repositories too. Selecting `'address.city'` keeps `address.city` and omits its siblings. The same rule applies to fields inside arrays.
+- With `select: 'code +secret'`, `secret` is optional. Mongoose uses `+` to include a path marked `select: false` in the schema. An ordinary field may still be missing.
+- Use literal projection values such as `0` or `1` for precise types. A dynamic value that can switch between inclusion and exclusion makes affected fields optional. Operators such as `$slice` preserve explicit exclusions.
+- TypeScript cannot determine every field for arbitrary string paths, index signatures or untyped models. Inference for other projections passed directly to `find()` depends on the Mongoose version.
+
+TypeScript can reference `mongoose-paginate-plugin/types` in emitted declarations for exported queries. This entry point is available only for type imports. Import the plugin from `mongoose-paginate-plugin`.
 
 ### JavaScript CommonJS (`checkJs: true` + JSDoc)
 
