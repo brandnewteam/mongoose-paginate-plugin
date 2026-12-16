@@ -1,0 +1,97 @@
+import * as library from './library.mjs';
+
+async function check(lean: boolean) {
+  const all = await library.all();
+  all.totalDocs.toFixed();
+  all.docs[0].code.toUpperCase();
+  all.docs[0].total.toFixed();
+  all.docs[0]._id.toHexString();
+  all.docs[0].format().toUpperCase();
+  await all.docs[0].save();
+  // @ts-expect-error The schema type must survive declaration emit.
+  all.docs[0].code.toFixed();
+
+  const projected = (await library.projected()).docs[0];
+  projected.code.toUpperCase();
+  projected.format().toUpperCase();
+  await projected.save();
+  // @ts-expect-error Only code was selected.
+  projected.total;
+  const control = await library.portable();
+  control.docs[0].format();
+  const helper = (await library.helperPage()).docs[0];
+  helper.code.toUpperCase();
+  await helper.save();
+  // @ts-expect-error Standalone query helpers respect the same selection.
+  helper.total;
+  const excluded = (await library.excluded()).docs[0];
+  excluded.code.toUpperCase();
+  // @ts-expect-error The projection excluded total.
+  excluded.total;
+  const nested = (await library.nested()).docs[0];
+  nested.address.city.toUpperCase();
+  // @ts-expect-error Only the city was selected.
+  nested.address.street;
+
+  const dynamic = (await library.dynamic(lean)).docs[0];
+  dynamic.code.toUpperCase();
+  // @ts-expect-error The document might be plain.
+  dynamic.save();
+  if ('save' in dynamic) dynamic.format();
+
+  const rows = await library.query.exec();
+  rows[0].format();
+  const page = await library.sorted.limit(2).paginate();
+  page.docs[0].total.toFixed();
+  page.docs[0].format();
+  const selected = (await library.included.paginate()).docs[0];
+  selected.format();
+  // @ts-expect-error Explicit _id exclusion survives pagination.
+  selected._id;
+  // @ts-expect-error The direct query also has the projection.
+  (await library.included)[0].total;
+  const one = await library.single;
+  one?.code.toUpperCase();
+  // @ts-expect-error findOne can return null.
+  one.save();
+  // @ts-expect-error Explicit exclusion on a single result.
+  one?.total;
+
+  const plain = (await library.leanQuery.paginate()).docs[0];
+  plain.code.toUpperCase();
+  // @ts-expect-error The query inherited lean.
+  plain.save();
+  // @ts-expect-error The projection also survives setOptions.
+  plain.total;
+  (await library.codes)[0].toUpperCase();
+  // @ts-expect-error The distinct query still paginates lean documents.
+  (await library.codes.paginate()).docs[0].format();
+  (await library.restored.paginate()).docs[0].format();
+  // @ts-expect-error A distinct query still executes as a list of strings.
+  (await library.restored)[0].save();
+
+  const populated = (await library.populated.paginate()).docs[0];
+  populated.format();
+  populated.customer.greet().toUpperCase();
+  // @ts-expect-error The populated path replaced the ObjectId.
+  populated.customer.toHexString();
+  const customer = (await library.populated.lean().paginate()).docs[0].customer;
+  customer.name.toUpperCase();
+  // @ts-expect-error Lean propagates to the populated reference.
+  customer.greet();
+
+  const custom = await library.query.paginate<{ items: typeof rows }>({ customLabels: { docs: 'items' } });
+  custom.items[0].format();
+  // @ts-expect-error Custom labels replace the default result.
+  custom.docs;
+}
+
+declare const repo: library.Repository<{ code: string; total: number }, { print(): string }>;
+async function checkGeneric() {
+  const row = (await repo.list()).docs[0];
+  row.code.toUpperCase();
+  row.print().toUpperCase();
+  await row.save();
+  // @ts-expect-error The generic selection is still inclusive.
+  row.total;
+}

@@ -1,0 +1,48 @@
+import type { Model, Types } from 'mongoose';
+import type {
+  PaginateHydratedDocument,
+  PaginateModel,
+  PaginateQueryHelpers,
+  PaginateResult,
+} from 'mongoose-paginate-plugin';
+
+interface Shipment {
+  code: string;
+  total: number;
+  address: { city: string; street: string };
+  customer: Types.ObjectId;
+}
+type Methods = { format(): string };
+declare const Shipments: PaginateModel<Shipment, {}, Methods>;
+
+export const all = () => Shipments.paginate();
+export const projected = () => Shipments.paginate({}, { select: 'code' });
+export const excluded = () => Shipments.paginate({}, { projection: { total: 0 } });
+export const nested = () => Shipments.find().sort('code').paginate({ select: 'address.city' });
+export const dynamic = (lean: boolean) => Shipments.find().lean(lean).paginate();
+declare const Native: Model<Shipment, PaginateQueryHelpers<Shipment>>;
+export const helperPage = () => Native.find().paginate({ select: 'code' });
+
+// Control with an explicit public signature, independent of inference.
+type Code = Pick<PaginateHydratedDocument<Shipment, {}, Methods>, 'code' | 'format' | 'save'>;
+export function portable(): Promise<PaginateResult<Code>> {
+  return Shipments.paginate({}, { select: 'code' });
+}
+
+export const query = Shipments.find();
+export const sorted = Shipments.find().sort('code');
+export const included = Shipments.find({}, { code: 1, _id: 0 });
+export const single = Shipments.findOne({}, { total: 0, _id: 0 });
+export const leanQuery = Shipments.find().setOptions({ lean: true, projection: { code: 1, _id: 0 } });
+export const codes = Shipments.find().lean().distinct('code');
+export const restored = Shipments.find().lean().distinct('code').orFail().lean(false);
+type Customer = PaginateHydratedDocument<{ name: string }, {}, { greet(): string }>;
+export const populated = Shipments.find().populate<{ customer: Customer }>('customer');
+
+export class Repository<T extends { code: string }, M> {
+  constructor(private readonly model: PaginateModel<T, {}, M>) {}
+
+  list() {
+    return this.model.find().paginate({ select: 'code' });
+  }
+}
