@@ -506,15 +506,19 @@ type FindResult<Q, Doc, Op = QueryParts<Q>['op'], Result = QueryResult<Q>> =
     ? Result extends ModifyResult<unknown> ? ModifyResult<Doc> : Doc | Extract<Result, null>
     : Result;
 
+// Emitting an inline schema or methods object creates a separate type for
+// each union member. Keep the lean() signature dependent on Q alone so
+// TypeScript can still match the common overload after declaration emit.
+type QuerySchema<Q> = QueryParts<Q>['helpers'] extends PaginateQueryHelpers<infer Schema, infer _Doc>
+  ? Schema : QueryParts<Q>['raw'];
+
 type NativeLeanResult<
   Q,
-  Schema,
-  Hydrated,
   Raw = QueryParts<Q>['raw'],
   Flags = State<Q>['pathFlags'],
   Paths = Pick<Raw, Extract<keyof Flags, keyof Raw>>,
   Doc = [LeanShape<Q>] extends [never]
-    ? GetLeanResultType<LeanRaw<Q, Schema, Hydrated>, unknown, 'find'>
+    ? GetLeanResultType<LeanRaw<Q, QuerySchema<Q>, QueryParts<Q>['doc']>, unknown, 'find'>
     : LeanShape<Q>,
 > = FindResult<Q, Project<
   ApplyProjection<WithPopulatedPaths<Doc, ActivePaths<Paths, undefined, true, Flags>>, Raw, State<Q>['projection']>,
@@ -688,13 +692,13 @@ export interface PaginateQueryHelpers<
   lean<Q extends AnyQuery>(
     this: Q,
     _?: null,
-  ): QueryWithResult<Q, NativeLeanResult<Q, TRawDocType, THydratedDocumentType>, true>;
+  ): QueryWithResult<Q, NativeLeanResult<Q>, true>;
 
   lean<Q extends AnyQuery>(
     this: Q,
     value: true | Extract<QueryOptions['lean'], object>,
     _?: null,
-  ): QueryWithResult<Q, NativeLeanResult<Q, TRawDocType, THydratedDocumentType>, true>;
+  ): QueryWithResult<Q, NativeLeanResult<Q>, true>;
 
   lean<Result, Q extends AnyQuery = Extract<this, AnyQuery>>(
     this: Q,

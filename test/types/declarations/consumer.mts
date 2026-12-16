@@ -1,4 +1,7 @@
+import type { Model } from 'mongoose';
 import * as library from './library.mjs';
+
+declare const Local: Model<{ code: string }>;
 
 async function check(lean: boolean) {
   const all = await library.all();
@@ -90,12 +93,29 @@ async function check(lean: boolean) {
   // The installed version decides where _id comes from, whoever emitted the query.
   const raw = (await library.query.lean())[0];
   raw._id.toHexString();
+  const local = (await Local.find().lean())[0];
+  // Early Mongoose 8 has no __v in its native lean type.
+  type Metadata = Pick<typeof local, Extract<keyof typeof local, '_id' | '__v'>>;
+  raw satisfies Metadata;
+  (await library.populated.lean())[0] satisfies Metadata;
   // @ts-expect-error A lean result has no document methods.
   raw.format();
   (await library.populated.lean())[0]._id.toHexString();
   (await library.required.lean())._id.toHexString();
   // @ts-expect-error The projection excluded _id before lean.
   (await library.included.lean())[0]._id;
+
+  const inline = (await library.inline.lean())[0];
+  inline.code.toUpperCase();
+  inline satisfies Metadata;
+  // @ts-expect-error Inline instance methods are only available before lean.
+  inline.format();
+  (await library.inline)[0].format().toUpperCase();
+  (await library.inline.lean(true))[0].total.toFixed();
+  (await library.inlineSchema.lean())[0].code.toUpperCase();
+  (await library.inlineRequired.lean()).total.toFixed();
+  // @ts-expect-error The inline declaration still has a numeric total.
+  (await library.inlineRequired.lean()).total.toUpperCase();
 
   const custom = await library.query.paginate<{ items: typeof rows }>({ customLabels: { docs: 'items' } });
   custom.items[0].format();

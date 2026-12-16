@@ -41,6 +41,13 @@ export const restored = Shipments.find().lean().distinct('code').orFail().lean(f
 type Customer = PaginateHydratedDocument<{ name: string }, {}, { greet(): string }>;
 export const populated = Shipments.find().populate<{ customer: Customer }>('customer');
 
+// Inline types are emitted separately for each member of the query union.
+declare const InlineMethods: PaginateModel<Shipment, {}, { format(): string }>;
+declare const InlineSchema: PaginateModel<{ code: string; total: number }>;
+export const inline = InlineMethods.find();
+export const inlineRequired = InlineMethods.findOne().orFail();
+export const inlineSchema = InlineSchema.find();
+
 export class Repository<T extends { code: string }, M> {
   constructor(private readonly model: PaginateModel<T, {}, M>) {}
 
