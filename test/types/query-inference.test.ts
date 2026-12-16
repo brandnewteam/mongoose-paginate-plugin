@@ -308,6 +308,16 @@ async function transformations() {
   void sameVersionKey;
   const codes = Orders.find().transform(rows => rows.map(row => row.code));
   (await codes.lean())[0]?.toUpperCase();
+  const transformed = Orders.findOne().transform(async row => row?.code ?? '').orFail();
+  const resolved: Promise<string> = transformed.exec();
+  transformed.then(code => {
+    code.toUpperCase();
+    // @ts-expect-error The callback receives the resolved string.
+    code.then();
+  });
+  // @ts-expect-error exec() does not wrap the transform's promise twice.
+  const nested: Promise<Promise<string>> = transformed.exec();
+  void [resolved, nested];
   const distinct = codes.distinct('code').lean();
   (await distinct)[0]?.toUpperCase();
   const same = await distinct.paginate();

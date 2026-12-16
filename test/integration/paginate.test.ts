@@ -822,6 +822,12 @@ describe('integration: Model.paginate and Query.prototype.paginate against Mongo
     expect(await Book.countDocuments(filter)).toBe(1);
   });
 
+  it('resolves an async transform before calling then after orFail', async () => {
+    const query = Book.findOne({ pages: 110 }).transform(async () => 'resolved').orFail();
+    const result = await query.then(value => value.toUpperCase());
+    expect(result).toBe('RESOLVED');
+  });
+
   it('inherits lean but executes a new find without transform or orFail', async () => {
     for (const lean of [true, false]) {
       const { docs } = await Book.find().lean(lean).paginate({ limit: 1 });

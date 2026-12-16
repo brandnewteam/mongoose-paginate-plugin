@@ -214,10 +214,14 @@ type OwnRaw<Q, Raw, Hydrated, Shape = QueryParts<Q>['raw'], Own = ModelRaw<Raw, 
 // supply only missing metadata from the installed model. Restoring the
 // entire model here would also restore excluded fields and replace refs.
 // The query's projection still runs after the native lean mapping.
+// Look up each key with a conditional of its own. While Raw is a type
+// parameter the keys of Own are unknown, and one mapped type over those keys
+// would hide the selected fields from Mongoose's lean mapping.
 type LeanRaw<Q, Raw, Hydrated, Shape = QueryParts<Q>['raw'], Own = ModelRaw<Raw, Hydrated>> =
   OwnRaw<Q, Raw, Hydrated, Shape> extends true ? Own
-  : WithKeys<Shape, Own, Exclude<Extract<'_id' | '__v', keyof Own>, keyof Shape>>;
-type WithKeys<Shape, Own, Missing extends keyof Own> = [Missing] extends [never] ? Shape : Shape & Pick<Own, Missing>;
+  : Shape & LeanMetadata<Shape, Own, '_id'> & LeanMetadata<Shape, Own, '__v'>;
+export type LeanMetadata<Shape, Own, Key extends PropertyKey> =
+  Key extends keyof Shape ? unknown : Key extends keyof Own ? Pick<Own, Key> : unknown;
 
 type NativeMode<Q, Op = QueryParts<Q>['op'], Doc = QueryParts<Q>['doc'], Result = QueryResult<Q>> =
   Op extends QueryOpThatReturnsDocument
@@ -666,11 +670,13 @@ export interface PaginateQueryHelpers<
     _?: null,
   ): QueryWithResult<Q, Mapped, Mode<Q>, LeanShape<Q>, QueryParts<Q>['raw'], QueryParts<Q>['op'], true>;
 
+  // Only a transform can return a promise that needs unwrapping here.
+  // Awaited on an untransformed generic lean document hides its fields.
   orFail<Q extends AnyQuery>(
     this: Q,
     err?: Parameters<Query<unknown, TRawDocType>['orFail']>[0],
     _?: null,
-  ): QueryWithResult<Q, WithoutNull<Awaited<Q>>>;
+  ): QueryWithResult<Q, WithoutNull<State<Q>['mapped'] extends true ? Awaited<Q> : QueryResult<Q>>>;
 
   countDocuments<Q extends AnyQuery, const O extends QueryOptions<TRawDocType> | undefined = undefined>(
     this: Q,

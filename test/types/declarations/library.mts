@@ -38,6 +38,7 @@ export const included = Shipments.find({}, { code: 1, _id: 0 });
 export const single = Shipments.findOne({}, { total: 0, _id: 0 });
 export const required = Shipments.findOne().sort('code').orFail();
 export const requireOne = (code: string) => Shipments.findOne({ code }).orFail().exec();
+export const transformed = Shipments.findOne().transform(async row => row?.code ?? '').orFail();
 export const leanQuery = Shipments.find().setOptions({ lean: true, projection: { code: 1, _id: 0 } });
 export const codes = Shipments.find().lean().distinct('code');
 export const restored = Shipments.find().lean().distinct('code').orFail().lean(false);
@@ -108,5 +109,17 @@ export class Repository<T extends { code: string }, M> {
 
   list() {
     return this.model.find().paginate({ select: 'code' });
+  }
+
+  // Check generic reads here on the four declaration targets. Mongoose
+  // 8.7.2 and 8.8.4 lose generic scalar types even on native lean queries.
+  // The shared suite also checks the rows after the schema is specified.
+  async codes() {
+    const one = await this.model.findOne().select<Pick<T, 'code'>>('code').lean().orFail();
+    const maybe = await this.model.findOne().select<Pick<T, 'code'>>('code').lean();
+    maybe?.code.toUpperCase();
+    const byString = await this.model.find().select<Pick<T, 'code'>>('code').lean();
+    const rows = await this.model.find().select<Pick<T, 'code'>>({ code: 1 }).lean();
+    return [one.code, byString[0].code, rows[0].code].map(code => code.toUpperCase());
   }
 }

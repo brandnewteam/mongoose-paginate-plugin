@@ -70,6 +70,11 @@ async function check(lean: boolean) {
   // @ts-expect-error orFail() removes null and keeps the document.
   found.code.toFixed();
   (await library.requireOne('A1')).total.toFixed();
+  const code: Promise<string> = library.transformed.exec();
+  library.transformed.then(value => value.toUpperCase());
+  // @ts-expect-error orFail must preserve promise unwrapping across declaration emit.
+  library.transformed.then(value => value.then());
+  void code;
   (await library.required.paginate()).docs[0].format();
 
   const plain = (await library.leanQuery.paginate()).docs[0];
@@ -260,4 +265,6 @@ async function checkGeneric() {
   await row.save();
   // @ts-expect-error The generic selection is still inclusive.
   row.total;
+
+  (await repo.codes())[0].toUpperCase();
 }
