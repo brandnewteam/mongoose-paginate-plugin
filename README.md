@@ -94,16 +94,41 @@ The last `.lean()` setting applies even across `distinct()`. For example, `Order
 
 Calling `.lean()` enables lean mode. Passing an explicit `undefined` lets the defaults apply. If the argument is `true | undefined`, narrow the result before calling document methods. When a step can change the type of the page, use the returned query directly or store it in a new variable. For example, `const plain = codes.lean()` keeps the lean setting even when awaiting `codes` and `plain` would both return strings. Mongoose mutates the query, so avoid using an earlier alias after changing its mode.
 
+### Generic query helpers
+
+In a repository that accepts `PaginateModel<IOrder, H>`, `model.find().lean().paginate()` infers plain orders even while `H` is generic. If you also chain a custom helper, TypeScript can resolve its `this` return type to `H` alone. For a helper that returns the same query, declare the receiver explicitly to keep the whole chain typed.
+
+```ts
+interface OrderHelpers {
+  forCustomer<Q>(this: Q, id: string): Q;
+}
+
+function list<H extends OrderHelpers>(model: PaginateModel<IOrder, H>, id: string) {
+  return model.find().lean().forCustomer(id).paginate();
+}
+```
+
 ### Projections
 
 Pagination preserves typed selections and literal projections passed to `.setOptions()`. Use `.select<Pick<IOrder, 'code'>>('code')` for a chained selection that works across Mongoose 8 and 9. A per-call `select` or `projection` replaces the query selection. When both are supplied, the plugin applies `select` after the projection. A projection in `options` replaces the initial projection before that step.
 
+- A typed selection such as `.select<Pick<IOrder, 'code'>>('code -_id')` excludes `_id` from lean results and pages, even if `code` is the only schema field. Selecting `['code']` keeps the identifier.
+- With a `string[]` or a choice between `['code']` and `['code', '-_id']`, the identifier is optional. Use `doc._id?.toHexString()` for an ObjectId. The plugin recognizes explicit exclusions in the first or last four positions of an array literal. For longer lists, use a string or object literal to make an exclusion in the middle explicit to TypeScript.
+- An inclusive typed selection drops `__v`. Include `__v` in the selection and its type if you need the version key. A literal that only excludes fields, such as `.select<Omit<IOrder, 'total'>>('-total')`, keeps it on documents and pages when the installed Mongoose types expose it.
 - Literal fields and explicit exclusions such as `_id: 0` are tracked in generic repositories too. Selecting `'address.city'` keeps `address.city` and omits its siblings. The same rule applies to fields inside arrays.
 - With `select: 'code +secret'`, `secret` is optional. Mongoose uses `+` to include a path marked `select: false` in the schema. An ordinary field may still be missing.
 - Use literal projection values such as `0` or `1` for precise types. A dynamic value that can switch between inclusion and exclusion makes affected fields optional. Operators such as `$slice` preserve explicit exclusions.
 - TypeScript cannot determine every field for arbitrary string paths, index signatures or untyped models. Inference for other projections passed directly to `find()` depends on the Mongoose version.
 
-TypeScript can reference `mongoose-paginate-plugin/types` in emitted declarations for exported queries. This entry point is available only for type imports. Import the plugin from `mongoose-paginate-plugin`.
+### Exporting pages and queries from a library
+
+TypeScript can infer the return type of `() => Order.paginate()` or `() => Order.paginate({}, { select: 'code' })` and emit declarations that use the consumer's Mongoose types. Pages and queries tracked by the plugin may reference `mongoose-paginate-plugin/types`. This entry point is available only for type imports. Import the plugin from `mongoose-paginate-plugin`.
+
+If your repository takes a generic schema `T`, Mongoose 8.7.2 and 8.8.4 can lose the type of a selected field such as `code: string` after `lean()`. Read the field after supplying a concrete schema. On Mongoose 8.24.14, exporting a generic function that returns a projected lean page can also exceed TypeScript's declaration size limit (TS7056). In that case, keep the generic helper internal and export a function that calls it with a concrete model.
+
+Native Mongoose overloads can still expose version-specific types. For example, exporting `Order.findById(id)` directly can include a `QueryWithHelpers` signature with more type parameters than older releases support. If your library only needs to expose the page, exporting `() => Order.findById(id).paginate()` keeps that native query out of the declaration.
+
+The same limit applies to a query built on a native `Model<T, PaginateQueryHelpers<T>>`, even after a plugin helper such as `lean()` is called on it, because the query keeps Mongoose's own document type. Export the page instead, as in `() => Order.find().lean().paginate()`, or type the model as `PaginateModel`.
 
 ### JavaScript CommonJS (`checkJs: true` + JSDoc)
 
@@ -248,9 +273,12 @@ npm run typecheck:types
 npm run typecheck:mongoose8
 npm run typecheck:mongoose8:strict
 npm run typecheck:mongoose9
+npm run typecheck:declarations
 npm run test:unit
 MONGODB_URI="mongodb://127.0.0.1:27017/?directConnection=true" npm run test:integration
 ```
+
+After building, `npm run typecheck:declarations` installs the minimum and regression versions of Mongoose 8 and 9 with Node 22 types in temporary projects. It emits ESM and CommonJS declarations and type-checks consumers of each version's output against every other version and itself.
 
 ## License
 

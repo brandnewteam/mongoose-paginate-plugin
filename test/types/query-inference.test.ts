@@ -13,17 +13,63 @@ interface Order {
   reviewer: Types.ObjectId;
 }
 
+interface OrderHelpers {
+  active(): this;
+  forCustomer<Q>(this: Q, id: string): Q;
+}
+
+async function genericHelpers<H extends OrderHelpers>(
+  model: PaginateModel<Order, H, { format(): string }>,
+  flag: boolean,
+) {
+  const page = await model.find().lean().paginate();
+  page.docs[0]?.code.toUpperCase();
+  page.docs[0]?._id.toHexString();
+  // @ts-expect-error Plain objects have no instance methods.
+  page.docs[0]?.format();
+  // @ts-expect-error Lean pages do not contain hydrated documents.
+  page.docs[0]?.save();
+
+  const query = model.find().sort('code').lean(true);
+  query.active();
+  // @ts-expect-error Rebuilding the query must preserve the helper's parameter.
+  query.forCustomer(42);
+  const projected = await query.forCustomer('A').paginate({ select: 'code -_id' });
+  projected.docs[0]?.code.toUpperCase();
+  // @ts-expect-error The selection excludes total.
+  projected.docs[0]?.total;
+  // @ts-expect-error The selection explicitly excludes _id.
+  projected.docs[0]?._id;
+
+  const restored = await model.find().forCustomer('A').lean().paginate({ lean: false });
+  restored.docs[0]?.format().toUpperCase();
+  await restored.docs[0]?.save();
+  const dynamic = await model.find().lean(flag).paginate();
+  dynamic.docs[0]?.code.toUpperCase();
+  // @ts-expect-error The page may be lean.
+  dynamic.docs[0]?.save();
+}
+
+void genericHelpers;
+
 type Customer = HydratedDocument<{ name: string }>;
 type Paths = { customer: Customer; reviewer: Customer };
 type CodeOnly = Pick<Order, 'code'>;
 declare const Orders: PaginateModel<Order, {}, { format(): string }>;
+interface Note { code: string; text?: string }
+declare const Notes: PaginateModel<Note>;
+declare const Invoices: PaginateModel<{ _id: string; code: string; memo?: string }>;
+
+// Mongoose 8.7.2 declares __v as optional. Match the installed document
+// type while still rejecting a selection that drops the key completely.
+declare function checkVersion(row: Pick<HydratedDocument<Order>, '__v'> | undefined): void;
 
 // Consumer declarations must be able to name the state carried by the query.
 export const ordersQuery = Orders.find();
 export const codesQuery = Orders.find().lean().distinct('code').orFail().lean(false);
 export const projectedQuery = Orders.find().setOptions({ lean: true, projection: { code: 1, _id: 0 } });
 
-async function projection() {
+async function projection(hideId: boolean) {
   const query = Orders.find({}, { code: 1, _id: 0 });
   const page = await query.paginate({ lean: true });
   page.docs[0]?.code.toUpperCase();
@@ -49,6 +95,97 @@ async function projection() {
   original.docs[0]?._id;
 
   const selected = Orders.find().select<CodeOnly>('code');
+  (await selected.lean().paginate()).docs[0]?._id.toHexString();
+  const allFields = Orders.find().select<Order>('code total -_id customer reviewer');
+  (await allFields)[0]?.format();
+  const direct = (await allFields.lean())[0];
+  direct?.total.toFixed();
+  // @ts-expect-error Selecting every schema field still excludes _id here.
+  direct?._id;
+  // @ts-expect-error The inclusive selection did not request the version key.
+  direct?.__v;
+  const explicit = await Orders.find().select<CodeOnly & { _id: Types.ObjectId; __v: number }>('code __v').lean();
+  explicit[0]?._id.toHexString();
+  explicit[0]?.__v.toFixed();
+  const byName = Orders.find().select<CodeOnly>(['code']);
+  (await byName.paginate()).docs[0]?._id.toHexString();
+  const byList = Orders.find().select<Order>(['code', '-_id', 'total', 'customer', 'reviewer']);
+  // @ts-expect-error The exclusion can appear in the middle of an array.
+  (await byList.lean())[0]?._id;
+  // A runtime list may contain '-_id'. Keep the other fields and methods precise.
+  const names: string[] = ['code'];
+  const dynamicFields = Orders.find().select<CodeOnly>(names);
+  const row = (await dynamicFields.paginate()).docs[0];
+  row?._id?.toHexString();
+  row?.format();
+  // @ts-expect-error The identifier is not guaranteed.
+  row?._id.toHexString();
+  // @ts-expect-error Optional metadata must not restore excluded fields.
+  row?.total;
+  const leanRow = (await dynamicFields.lean().sort('code').paginate()).docs[0];
+  leanRow?.code.toUpperCase();
+  leanRow?._id?.toHexString();
+  // @ts-expect-error The sorted page still uses the dynamic projection.
+  leanRow?._id.toHexString();
+  // @ts-expect-error Hydrating the same query cannot guarantee the identifier.
+  (await dynamicFields.lean().lean(false))[0]?._id.toHexString();
+  const replaced = dynamicFields.setOptions({ projection: { code: 1 } });
+  (await replaced.lean())[0]?._id.toHexString();
+  const exclusions = Orders.find().select<Omit<Order, 'total'>>(hideId ? ['-total', '-_id'] : ['-total']);
+  checkVersion((await exclusions)[0]);
+  (await exclusions)[0]?._id?.toHexString();
+  // @ts-expect-error Both branches exclude total, but only one also excludes _id.
+  (await exclusions.lean().paginate()).docs[0]?._id.toHexString();
+  const version = Orders.find().select<Order>(hideId ? ['-__v', '-_id'] : ['-__v']);
+  // @ts-expect-error An explicit version exclusion does not guarantee _id.
+  (await version)[0]?._id.toHexString();
+  // @ts-expect-error Both branches exclude the version key.
+  (await version)[0]?.__v;
+  (await Orders.find().select<CodeOnly>(['code', 'customer.name']))[0]?._id.toHexString();
+  (await Orders.find().select<CodeOnly>(['code', '+total']).lean().paginate()).docs[0]?._id.toHexString();
+  (await Orders.find().select<Omit<Order, 'total'>>(['-total']))[0]?._id.toHexString();
+  checkVersion((await Orders.find().select<Order>(['-customer.name']))[0]);
+  const lastInList = await Orders.find().select<CodeOnly>(['code', 'customer.name', '-_id']);
+  // @ts-expect-error The exclusion follows a nested path.
+  lastInList[0]?._id;
+
+  // A selection that only excludes fields returns the version key.
+  const withoutTotal = Orders.find().select<Omit<Order, 'total'>>('-total');
+  checkVersion((await withoutTotal)[0]);
+  checkVersion((await withoutTotal.paginate()).docs[0]);
+  // @ts-expect-error The selection excluded total.
+  (await withoutTotal)[0]?.total;
+  checkVersion((await Orders.find().select<Omit<Order, 'total'>>({ total: 0 }))[0]);
+  checkVersion((await Orders.find().select<Omit<Order, 'total'>>(['-total', '-customer.name']))[0]);
+  const withoutId = await Orders.find().select<Order>('-_id');
+  checkVersion(withoutId[0]);
+  // @ts-expect-error Excluding _id alone still removes it.
+  withoutId[0]?._id;
+  const withoutVersion = await Orders.find().select<Omit<Order, 'total'>>('-total -__v');
+  withoutVersion[0]?._id.toHexString();
+  // @ts-expect-error The exclusive selection names the version key.
+  withoutVersion[0]?.__v;
+  const idFirst = await Orders.find().select<CodeOnly>('-_id code');
+  // @ts-expect-error Excluding _id first does not make the selection exclusive.
+  idFirst[0]?.__v;
+
+  const notes = Notes.find().select<Omit<Note, 'text'>>({ text: 0 });
+  const withoutText = (await notes.lean())[0];
+  withoutText?.code.toUpperCase();
+  withoutText?._id.toHexString();
+  // @ts-expect-error Leaving out an optional field is still a selection.
+  withoutText?.text;
+  const notePage = await notes.lean().paginate();
+  notePage.docs[0]?._id.toHexString();
+  // @ts-expect-error Rebuilding the page does not restore the optional field.
+  notePage.docs[0]?.text;
+  const restoredNote = (await notes.lean().paginate({ select: 'text' })).docs[0];
+  restoredNote?.text?.toUpperCase();
+  const invoice = (await Invoices.find().select<{ code: string }>('code').lean())[0];
+  invoice?._id.toUpperCase();
+  // @ts-expect-error The schema supplies a string identifier.
+  invoice?._id.toHexString();
+
   const cleared = await selected.paginate({ populate: [], lean: false });
   cleared.docs[0]?.save();
   cleared.docs[0]?.format();
@@ -171,6 +308,16 @@ async function transformations() {
   void sameVersionKey;
   const codes = Orders.find().transform(rows => rows.map(row => row.code));
   (await codes.lean())[0]?.toUpperCase();
+  const transformed = Orders.findOne().transform(async row => row?.code ?? '').orFail();
+  const resolved: Promise<string> = transformed.exec();
+  transformed.then(code => {
+    code.toUpperCase();
+    // @ts-expect-error The callback receives the resolved string.
+    code.then();
+  });
+  // @ts-expect-error exec() does not wrap the transform's promise twice.
+  const nested: Promise<Promise<string>> = transformed.exec();
+  void [resolved, nested];
   const distinct = codes.distinct('code').lean();
   (await distinct)[0]?.toUpperCase();
   const same = await distinct.paginate();

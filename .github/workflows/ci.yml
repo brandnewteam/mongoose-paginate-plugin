@@ -54,6 +54,10 @@ jobs:
             npx tsc -p test/types/mongoose8/tsconfig.json --noEmit
           fi
 
+      - name: Emit and consume ESM and CommonJS declarations across Mongoose versions
+        if: matrix.node == '24' && matrix.mongoose == '9'
+        run: npm run typecheck:declarations
+
       - name: Run unit tests
         run: npm run test:unit
 
