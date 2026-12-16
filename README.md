@@ -103,7 +103,11 @@ Pagination preserves typed selections and literal projections passed to `.setOpt
 - Use literal projection values such as `0` or `1` for precise types. A dynamic value that can switch between inclusion and exclusion makes affected fields optional. Operators such as `$slice` preserve explicit exclusions.
 - TypeScript cannot determine every field for arbitrary string paths, index signatures or untyped models. Inference for other projections passed directly to `find()` depends on the Mongoose version.
 
-TypeScript can reference `mongoose-paginate-plugin/types` in emitted declarations for exported queries. This entry point is available only for type imports. Import the plugin from `mongoose-paginate-plugin`.
+### Exporting pages and queries from a library
+
+TypeScript can infer the return type of `() => Order.paginate()` or `() => Order.paginate({}, { select: 'code' })` and emit declarations that use the consumer's Mongoose types. Pages and queries tracked by the plugin may reference `mongoose-paginate-plugin/types`. This entry point is available only for type imports. Import the plugin from `mongoose-paginate-plugin`.
+
+Native Mongoose overloads can still expose version-specific types. For example, exporting `Order.findById(id)` directly can include a `QueryWithHelpers` signature with more type parameters than older releases support. If your library only needs to expose the page, exporting `() => Order.findById(id).paginate()` keeps that native query out of the declaration.
 
 ### JavaScript CommonJS (`checkJs: true` + JSDoc)
 
@@ -248,9 +252,12 @@ npm run typecheck:types
 npm run typecheck:mongoose8
 npm run typecheck:mongoose8:strict
 npm run typecheck:mongoose9
+npm run typecheck:declarations
 npm run test:unit
 MONGODB_URI="mongodb://127.0.0.1:27017/?directConnection=true" npm run test:integration
 ```
+
+After building, `npm run typecheck:declarations` installs the minimum and regression versions of Mongoose 8 and 9 with Node 22 types in temporary projects. It emits ESM and CommonJS declarations and type-checks consumers of each version's output against every other version and itself.
 
 ## License
 
