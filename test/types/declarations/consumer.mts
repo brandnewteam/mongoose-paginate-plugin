@@ -3,6 +3,72 @@ import * as library from './library.mjs';
 
 declare const Local: Model<{ code: string }>;
 
+async function checkOptions(options: Parameters<typeof library.list>[0], lean: boolean) {
+  const hydrated = (await library.list({ limit: 5 })).docs[0];
+  hydrated.format().toUpperCase();
+  await hydrated.save();
+  const plain = (await library.list({ lean: true })).docs[0];
+  plain.code.toUpperCase();
+  // @ts-expect-error The schema must not widen to any.
+  plain.code.toFixed();
+  // @ts-expect-error A literal true returns plain objects.
+  plain.save();
+
+  const fields = (await library.listFields('address.city')).docs[0];
+  fields.address.city.toUpperCase();
+  // @ts-expect-error Only the selected nested path remains.
+  fields.address.street;
+
+  const variable = (await library.list(options)).docs[0];
+  variable.total.toFixed();
+  // @ts-expect-error A PaginateOptions variable may enable lean.
+  variable.format();
+  if ('save' in variable) variable.format().toUpperCase();
+
+  const { list } = library.CustomerShipments;
+  (await list('A')).docs[0].format();
+  const selected = (await list('A', {}, { lean, select: 'code -_id' })).docs[0];
+  selected.code.toUpperCase();
+  // @ts-expect-error The caller selected only code.
+  selected.total;
+  // @ts-expect-error The selection explicitly excluded the identifier.
+  selected._id;
+  // @ts-expect-error The runtime boolean requires narrowing.
+  selected.save();
+  if ('save' in selected) selected.format();
+
+  const inherited = (await library.listQuery({})).docs[0];
+  inherited.code.toUpperCase();
+  // @ts-expect-error Inherit the chained lean mode.
+  inherited.save();
+  // @ts-expect-error Inherit the chained selection.
+  inherited.total;
+  const restored = (await library.listQuery({ lean: false, projection: { total: 1 } })).docs[0];
+  restored.total.toFixed();
+  restored._id.toHexString();
+  await restored.save();
+  // @ts-expect-error A per-call projection replaces the selection.
+  restored.code;
+
+  const populated = (await library.listPopulated({ options: { lean: true } })).docs[0];
+  await populated.save();
+  populated.customer.name.toUpperCase();
+  // @ts-expect-error The reference kept the lean mode active at populate().
+  populated.customer.greet();
+  const cleared = (await library.listPopulated({ populate: [] })).docs[0];
+  cleared.customer.toHexString();
+  // @ts-expect-error Clearing the chained population restores the ObjectId.
+  cleared.customer.name;
+
+  (await library.listNative({})).docs[0].save();
+  // @ts-expect-error Native models with the helper also honor lean.
+  (await library.listNative({ lean: true })).docs[0].save();
+  const labeled = await library.listItems({ limit: 2 });
+  labeled.items[0].code.toUpperCase();
+  // @ts-expect-error The custom result replaces the default page.
+  labeled.docs;
+}
+
 async function check(lean: boolean) {
   const all = await library.all();
   all.totalDocs.toFixed();

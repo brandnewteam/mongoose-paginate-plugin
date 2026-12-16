@@ -60,6 +60,21 @@ interface Note { code: string; text?: string }
 declare const Notes: PaginateModel<Note>;
 declare const Invoices: PaginateModel<{ _id: string; code: string; memo?: string }>;
 
+// Check the body before a caller supplies concrete options. An emitted
+// declaration can specialize correctly even if the body sees every field.
+async function constrainedSelection<O extends { select: 'code'; lean: true }>(options: O) {
+  const page = await Orders.paginate({}, options);
+  page.docs[0]?.code.toUpperCase();
+  // @ts-expect-error The generic constraint selects only code.
+  page.docs[0]?.total;
+  // @ts-expect-error The constraint also enables lean.
+  page.docs[0]?.save();
+
+  const query = await Orders.find().paginate(options);
+  // @ts-expect-error The query helper must preserve the same exclusion.
+  query.docs[0]?.total;
+}
+
 // Mongoose 8.7.2 declares __v as optional. Match the installed document
 // type while still rejecting a selection that drops the key completely.
 declare function checkVersion(row: Pick<HydratedDocument<Order>, '__v'> | undefined): void;

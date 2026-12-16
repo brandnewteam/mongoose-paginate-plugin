@@ -1,7 +1,9 @@
 import type { Model, Types } from 'mongoose';
 import type {
+  PaginateFilter,
   PaginateHydratedDocument,
   PaginateModel,
+  PaginateOptions,
   PaginateQueryHelpers,
   PaginateResult,
 } from 'mongoose-paginate-plugin';
@@ -26,6 +28,36 @@ export const helperPage = () => Native.find().paginate({ select: 'code' });
 // native query's Document here would bind the page to the producer's version.
 export const helperRestored = () => Native.find().lean().paginate({ lean: false });
 
+// Keep options generic at emit time. The consumer chooses lean and the
+// projection, including through an intersection with the method's defaults.
+export function list<O extends PaginateOptions<Shipment>>(options: O) {
+  return Shipments.paginate({}, options);
+}
+
+export function listFields<S extends string>(select: S) {
+  return Shipments.paginate({}, { lean: true, select });
+}
+
+type ListOptions = Omit<PaginateOptions<Shipment>, 'customLabels'>;
+export class CustomerShipments {
+  static async list<const O extends ListOptions = {}>(code: string, filters?: PaginateFilter<Shipment>, options?: O) {
+    const queryOptions = Object.assign({ limit: 10 }, options);
+    return Shipments.paginate({ ...filters, code }, queryOptions);
+  }
+}
+
+export function listQuery<const O extends ListOptions>(options: O) {
+  return Shipments.find().lean().select<Pick<Shipment, 'code'>>('code -_id').paginate(options);
+}
+
+export function listNative<O extends PaginateOptions<Shipment>>(options: O) {
+  return Native.find().paginate(options);
+}
+
+export function listItems<O extends Pick<ListOptions, 'page' | 'limit'>>(options: O) {
+  return Shipments.paginate<{ items: Shipment[] }>({}, { ...options, customLabels: { docs: 'items' } });
+}
+
 // Control with an explicit public signature, independent of inference.
 type Code = Pick<PaginateHydratedDocument<Shipment, {}, Methods>, 'code' | 'format' | 'save'>;
 export function portable(): Promise<PaginateResult<Code>> {
@@ -44,6 +76,10 @@ export const codes = Shipments.find().lean().distinct('code');
 export const restored = Shipments.find().lean().distinct('code').orFail().lean(false);
 type Customer = PaginateHydratedDocument<{ name: string }, {}, { greet(): string }>;
 export const populated = Shipments.find().populate<{ customer: Customer }>('customer');
+
+export function listPopulated<const O extends ListOptions>(options: O) {
+  return Shipments.find().lean().populate<{ customer: Customer }>('customer').lean(false).paginate(options);
+}
 
 // Inline types are emitted separately for each member of the query union.
 declare const InlineMethods: PaginateModel<Shipment, {}, { format(): string }>;
