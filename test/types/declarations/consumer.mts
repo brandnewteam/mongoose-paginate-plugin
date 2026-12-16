@@ -27,6 +27,11 @@ async function check(lean: boolean) {
   await helper.save();
   // @ts-expect-error Standalone query helpers respect the same selection.
   helper.total;
+  const helperRestored = (await library.helperRestored()).docs[0];
+  helperRestored.total.toFixed();
+  await helperRestored.save();
+  // @ts-expect-error The native model has no custom instance methods.
+  helperRestored.format();
   const excluded = (await library.excluded()).docs[0];
   excluded.code.toUpperCase();
   // @ts-expect-error The projection excluded total.
@@ -117,6 +122,33 @@ async function check(lean: boolean) {
   (await library.inlineRequired.lean()).total.toFixed();
   // @ts-expect-error The inline declaration still has a numeric total.
   (await library.inlineRequired.lean()).total.toUpperCase();
+
+  // Paginate the imported queries in the reader, after TypeScript has
+  // emitted a separate inline type for each branch of the query.
+  const inlinePage = (await library.inline.lean().paginate()).docs[0];
+  inlinePage.code.toUpperCase();
+  inlinePage.total.toFixed();
+  inlinePage satisfies Metadata;
+  // @ts-expect-error Lean pages have no instance methods.
+  inlinePage.format();
+  // @ts-expect-error The page contains plain objects.
+  inlinePage.save();
+  const inlineRestored = (await library.inline.lean().paginate({ lean: false })).docs[0];
+  inlineRestored.format().toUpperCase();
+  await inlineRestored.save();
+  (await library.inline.paginate()).docs[0].format().toUpperCase();
+  (await library.inlineSchema.lean().paginate()).docs[0].code.toUpperCase();
+  const inlineSelected = (await library.inlineHelpers.active().lean().paginate({ select: 'code -_id' })).docs[0];
+  inlineSelected.code.toUpperCase();
+  // @ts-expect-error The projection omits total.
+  inlineSelected.total;
+  // @ts-expect-error The projection explicitly excludes the identifier.
+  inlineSelected._id;
+  const extended = (await library.extendedPage()).docs[0];
+  extended.format().toUpperCase();
+  await extended.save();
+  // @ts-expect-error The instance method returns a string.
+  extended.format().toFixed();
 
   const line = (await library.selected.lean())[0];
   line.code.toUpperCase();

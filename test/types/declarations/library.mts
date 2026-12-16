@@ -22,6 +22,9 @@ export const nested = () => Shipments.find().sort('code').paginate({ select: 'ad
 export const dynamic = (lean: boolean) => Shipments.find().lean(lean).paginate();
 declare const Native: Model<Shipment, PaginateQueryHelpers<Shipment>>;
 export const helperPage = () => Native.find().paginate({ select: 'code' });
+// The helper's named document must survive a lean override. Emitting the
+// native query's Document here would bind the page to the producer's version.
+export const helperRestored = () => Native.find().lean().paginate({ lean: false });
 
 // Control with an explicit public signature, independent of inference.
 type Code = Pick<PaginateHydratedDocument<Shipment, {}, Methods>, 'code' | 'format' | 'save'>;
@@ -47,6 +50,16 @@ declare const InlineSchema: PaginateModel<{ code: string; total: number }>;
 export const inline = InlineMethods.find();
 export const inlineRequired = InlineMethods.findOne().orFail();
 export const inlineSchema = InlineSchema.find();
+
+interface Helpers { active(): this }
+declare const WithHelpers: PaginateModel<Shipment, Helpers, { format(): string }>;
+export const inlineHelpers = WithHelpers.find();
+
+// Some models register the plugin helpers in their own interface too.
+// The page must still emit a single portable hydrated document type.
+interface ExtendedHelpers extends PaginateQueryHelpers<Shipment> { active(): this }
+declare const Extended: PaginateModel<Shipment, ExtendedHelpers, { format(): string }>;
+export const extendedPage = () => Extended.find().active().paginate();
 
 // The selection has every schema field, just like an unprojected query
 // emitted by a Mongoose version that adds _id and __v only at lean().

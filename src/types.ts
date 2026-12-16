@@ -512,18 +512,20 @@ type FindResult<Q, Doc, Op = QueryParts<Q>['op'], Result = QueryResult<Q>> =
     : Result;
 
 // Emitting an inline schema or methods object creates a separate type for
-// each union member. Keep the lean() signature dependent on Q alone so
-// TypeScript can still match the common overload after declaration emit.
-type QuerySchema<Q> = QueryParts<Q>['helpers'] extends PaginateQueryHelpers<infer Schema, infer _Doc>
-  ? Schema : QueryParts<Q>['raw'];
+// each union member. Read the model from the receiver so lean() and paginate()
+// still have a common inferred return signature after declaration emit.
+declare const queryModel: unique symbol;
+type QueryModel<Q extends AnyQuery> = NonNullable<QueryParts<Q>['helpers'][typeof queryModel]>;
+type InferredQueryRow<Q extends AnyQuery, O> =
+  QueryRow<Q, QueryModel<Q>['raw'], ReturnType<QueryModel<Q>['doc']>, O>;
 
 type NativeLeanResult<
-  Q,
+  Q extends AnyQuery,
   Raw = QueryParts<Q>['raw'],
   Flags = State<Q>['pathFlags'],
   Paths = Pick<Raw, Extract<keyof Flags, keyof Raw>>,
   Doc = [LeanShape<Q>] extends [never]
-    ? GetLeanResultType<LeanRaw<Q, QuerySchema<Q>, QueryParts<Q>['doc']>, unknown, 'find'>
+    ? GetLeanResultType<LeanRaw<Q, QueryModel<Q>['raw'], QueryParts<Q>['doc']>, unknown, 'find'>
     : LeanShape<Q>,
 > = FindResult<Q, Project<
   ApplyProjection<WithPopulatedPaths<Doc, ActivePaths<Paths, undefined, true, Flags>>, Raw, State<Q>['projection']>,
@@ -623,6 +625,12 @@ export interface PaginateQueryHelpers<
   TRawDocType = any,
   THydratedDocumentType = QueryHelperDocument<TRawDocType>,
 > {
+  // Keep the helper's portable document alias even on a native Model.
+  // If custom helpers already extend PaginateQueryHelpers, ReturnType picks
+  // the model's last overload. Intersecting the documents instead would
+  // expand both aliases into version-specific Mongoose Document types.
+  [queryModel]?: { raw: TRawDocType; doc(): THydratedDocumentType };
+
   // A literal parameter gives these overloads priority over Query's generic
   // methods in QueryWithHelpers. No extra argument is required at runtime.
   transform<Mapped, Q extends AnyQuery = Extract<this, AnyQuery>>(
@@ -834,7 +842,7 @@ export interface PaginateQueryHelpers<
   paginate<TQuery extends AnyQuery, const O extends PaginateOptions<TRawDocType> | undefined = undefined>(
     this: TQuery,
     options?: O,
-  ): QueryPaginatePromise<TQuery, Settled<QueryRow<TQuery, TRawDocType, THydratedDocumentType, O>, O>>;
+  ): QueryPaginatePromise<TQuery, Settled<InferredQueryRow<TQuery, O>, O>>;
 
   // Explicit result overrides come last so a contextual return type cannot narrow the union.
   paginate<TResult>(options?: PaginateOptions<TRawDocType>): PaginatePromise<TResult>;
