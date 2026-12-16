@@ -173,6 +173,11 @@ type QueryParts<Q> = Q extends Pick<
 type QueryItem<Result> = Result extends (infer Item)[] ? Item : NonNullable<Result>;
 type QueryResult<Q> = Q extends { exec(): Promise<infer Result> } ? Result : never;
 
+// Same result as NonNullable, which is `T & {}`. Intersecting a named document
+// again drops the name that keeps it portable in emitted declarations, so an
+// object is returned as it is.
+type WithoutNull<T> = T extends null | undefined ? never : T extends object ? T : T & {};
+
 type DocumentResult<Op, Result> = Op extends 'find' | 'findOne'
   ? QueryItem<Result>
   : Op extends QueryOpThatReturnsDocument
@@ -563,7 +568,7 @@ export interface PaginateQueryHelpers<
     this: Q,
     err?: Parameters<Query<unknown, TRawDocType>['orFail']>[0],
     _?: null,
-  ): QueryWithResult<Q, NonNullable<Awaited<Q>>>;
+  ): QueryWithResult<Q, WithoutNull<Awaited<Q>>>;
 
   countDocuments<Q extends AnyQuery, const O extends QueryOptions<TRawDocType> | undefined = undefined>(
     this: Q,

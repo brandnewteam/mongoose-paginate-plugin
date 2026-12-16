@@ -56,6 +56,13 @@ async function check(lean: boolean) {
   one.save();
   // @ts-expect-error Explicit exclusion on a single result.
   one?.total;
+  const found = await library.required;
+  found.format().toUpperCase();
+  await found.save();
+  // @ts-expect-error orFail() removes null and keeps the document.
+  found.code.toFixed();
+  (await library.requireOne('A1')).total.toFixed();
+  (await library.required.paginate()).docs[0].format();
 
   const plain = (await library.leanQuery.paginate()).docs[0];
   plain.code.toUpperCase();

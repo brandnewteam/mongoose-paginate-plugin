@@ -33,6 +33,8 @@ export const query = Shipments.find();
 export const sorted = Shipments.find().sort('code');
 export const included = Shipments.find({}, { code: 1, _id: 0 });
 export const single = Shipments.findOne({}, { total: 0, _id: 0 });
+export const required = Shipments.findOne().sort('code').orFail();
+export const requireOne = (code: string) => Shipments.findOne({ code }).orFail().exec();
 export const leanQuery = Shipments.find().setOptions({ lean: true, projection: { code: 1, _id: 0 } });
 export const codes = Shipments.find().lean().distinct('code');
 export const restored = Shipments.find().lean().distinct('code').orFail().lean(false);
