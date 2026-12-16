@@ -58,6 +58,14 @@ export const selectedWithCustomer = Shipments.find().populate<{ customer: { name
     code: 1, total: 1, address: 1, customer: 1, _id: 0,
   });
 
+// An exclusive selection keeps the metadata, and an array only removes _id
+// with a literal '-_id'. Leaving out an optional field is a selection too.
+interface Parcel { code: string; note?: string }
+declare const Parcels: PaginateModel<Parcel>;
+export const withoutTotal = Shipments.find().select<Omit<Shipment, 'total'>>('-total');
+export const withoutNote = Parcels.find().select<Omit<Parcel, 'note'>>({ note: 0 });
+export const listed = Shipments.find().select<Pick<Shipment, 'code' | 'address'>>(['code', 'address.city']);
+
 export class Repository<T extends { code: string }, M> {
   constructor(private readonly model: PaginateModel<T, {}, M>) {}
 

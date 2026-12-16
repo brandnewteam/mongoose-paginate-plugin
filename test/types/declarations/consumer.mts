@@ -137,6 +137,19 @@ async function check(lean: boolean) {
   // @ts-expect-error A populated path must not restore __v either.
   populatedLine.__v;
 
+  const withoutTotal = (await library.withoutTotal)[0];
+  withoutTotal.__v.toFixed();
+  withoutTotal._id.toHexString();
+  // @ts-expect-error The selection excluded total.
+  withoutTotal.total;
+  (await library.withoutTotal.paginate()).docs[0].__v.toFixed();
+  const withoutNote = (await library.withoutNote.lean())[0];
+  withoutNote.code.toUpperCase();
+  // @ts-expect-error The selection excluded the optional note.
+  withoutNote.note;
+  (await library.listed)[0]._id.toHexString();
+  (await library.listed.lean().paginate()).docs[0]._id.toHexString();
+
   const custom = await library.query.paginate<{ items: typeof rows }>({ customLabels: { docs: 'items' } });
   custom.items[0].format();
   // @ts-expect-error Custom labels replace the default result.

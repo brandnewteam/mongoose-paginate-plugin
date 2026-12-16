@@ -17,6 +17,8 @@ type Customer = HydratedDocument<{ name: string }>;
 type Paths = { customer: Customer; reviewer: Customer };
 type CodeOnly = Pick<Order, 'code'>;
 declare const Orders: PaginateModel<Order, {}, { format(): string }>;
+interface Note { code: string; text?: string }
+declare const Notes: PaginateModel<Note>;
 
 // Consumer declarations must be able to name the state carried by the query.
 export const ordersQuery = Orders.find();
@@ -66,6 +68,40 @@ async function projection() {
   const byList = Orders.find().select<Order>(['code', '-_id', 'total', 'customer', 'reviewer']);
   // @ts-expect-error The exclusion can appear in the middle of an array.
   (await byList.lean())[0]?._id;
+  // Only a literal '-_id' removes the identifier, whatever else the array lists.
+  const names: string[] = ['code'];
+  (await Orders.find().select<CodeOnly>(names).paginate()).docs[0]?._id.toHexString();
+  (await Orders.find().select<CodeOnly>(['code', 'customer.name']))[0]?._id.toHexString();
+  (await Orders.find().select<CodeOnly>(['code', '+total']).lean().paginate()).docs[0]?._id.toHexString();
+  (await Orders.find().select<Omit<Order, 'total'>>(['-total']))[0]?._id.toHexString();
+  const lastInList = await Orders.find().select<CodeOnly>(['code', 'customer.name', '-_id']);
+  // @ts-expect-error The exclusion follows a nested path.
+  lastInList[0]?._id;
+
+  // A selection that only excludes fields returns the version key.
+  const withoutTotal = Orders.find().select<Omit<Order, 'total'>>('-total');
+  (await withoutTotal)[0]?.__v.toFixed();
+  (await withoutTotal.paginate()).docs[0]?.__v.toFixed();
+  // @ts-expect-error The selection excluded total.
+  (await withoutTotal)[0]?.total;
+  (await Orders.find().select<Omit<Order, 'total'>>({ total: 0 }))[0]?.__v.toFixed();
+  (await Orders.find().select<Omit<Order, 'total'>>(['-total', '-customer.name']))[0]?.__v.toFixed();
+  const withoutId = await Orders.find().select<Order>('-_id');
+  withoutId[0]?.__v.toFixed();
+  // @ts-expect-error Excluding _id alone still removes it.
+  withoutId[0]?._id;
+  const withoutVersion = await Orders.find().select<Omit<Order, 'total'>>('-total -__v');
+  withoutVersion[0]?._id.toHexString();
+  // @ts-expect-error The exclusive selection names the version key.
+  withoutVersion[0]?.__v;
+  const idFirst = await Orders.find().select<CodeOnly>('-_id code');
+  // @ts-expect-error Excluding _id first does not make the selection exclusive.
+  idFirst[0]?.__v;
+
+  const withoutText = (await Notes.find().select<Omit<Note, 'text'>>({ text: 0 }).lean())[0];
+  withoutText?.code.toUpperCase();
+  // @ts-expect-error Leaving out an optional field is still a selection.
+  withoutText?.text;
 
   const cleared = await selected.paginate({ populate: [], lean: false });
   cleared.docs[0]?.save();

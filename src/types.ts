@@ -199,11 +199,12 @@ type OwnRaw<Q, Raw, Hydrated, Shape = QueryParts<Q>['raw']> =
 // an older version would lose both. Give the model's own document, and one
 // with populated paths, the keys that the installed version adds to its model.
 // Apply the query's projection afterwards, including typed selections.
-// Check for populated paths first: the comparison of keys stays unresolved
-// in generic code.
+// `Same` alone also accepts a selection that only leaves out optional fields,
+// so compare the keys with it. Check for populated paths before the last
+// comparison of keys, which stays unresolved in generic code.
 type LeanRaw<Q, Raw, Hydrated, Shape = QueryParts<Q>['raw'], Own = ModelRaw<Raw, Hydrated>> =
   Same<Shape> extends Same<Own> ? Shape
-  : Same<Shape> extends Same<Raw> ? Own
+  : Same<[Shape, keyof Shape]> extends Same<[Raw, keyof Raw]> ? Own
   : [keyof State<Q>['pathFlags']] extends [never] ? Shape
   : [keyof Raw] extends [keyof Shape] ? WithKeys<Shape, Own, Exclude<keyof Own, keyof Shape>> : Shape;
 type WithKeys<Shape, Own, Missing> = [Missing] extends [never] ? Shape : Shape & Pick<Own, Missing & keyof Own>;
@@ -554,17 +555,36 @@ type RepopulatedQuery<
 
 type SelectArgument<Raw> = Parameters<Query<unknown, Raw>['select']>[0];
 type SelectFields<Raw> = { [K in keyof Raw]?: unknown };
-type MayExcludeId =
-  | `${'' | `${string} `}-_id${'' | ` ${string}`}`
-  | { _id: 0 | false }
-  | readonly string[];
+
+// Once the caller supplies Fields, TypeScript cannot infer a second type
+// argument for the literal selection. The select() overloads recognize the
+// literals below instead. A string, array or object built at runtime matches
+// none of them and is read as a plain list of the fields to include.
+type Token<T extends string> = `${'' | `${string} `}${T}${'' | ` ${string}`}`;
+
+// A tuple type has room for a single rest element, so `T` cannot be matched
+// at any position. Look up to four items away from either end of the array.
+type Listed<T extends string, Before extends string[] = []> = Before['length'] extends 4 ? never
+  : readonly [...Before, T, ...string[]] | readonly [...string[], T, ...Before] | Listed<T, [...Before, string]>;
+
+type Excludes<Key extends string> = Token<`-${Key}`> | Listed<`-${Key}`> | { [K in Key]: 0 | false };
+
+// MongoDB rejects a projection that mixes included and excluded fields, with
+// the exception of `_id`. A selection that starts with another exclusion can
+// therefore only exclude, and returns every other field including `__v`.
+type Exclusive = `-${string}` | readonly `-${string}`[] | { [path: string]: 0 | false };
+type ExclusiveWithoutId =
+  | '-_id' | `-_id -${string}` | `-${string} -_id${'' | ` ${string}`}`
+  | (readonly `-${string}`[] & Listed<'-_id'>)
+  | { [path: string]: 0 | false; _id: 0 | false };
+
+// An inclusive selection only returns `__v` when it lists the version key.
+type Unlisted<Fields> = Exclude<'__v', keyof Fields>;
 
 // A typed selection can contain every schema field and still omit metadata.
 // Keep those exclusions in the projection so neither ModelRaw nor
 // GetLeanResultType can add the keys back when lean() runs in another project.
-type SelectedQuery<Q, Raw, Fields, HiddenId extends '_id' = never,
-  Hidden extends PropertyKey = HiddenId | Exclude<'__v', keyof Fields>,
-> = [keyof Fields] extends [never] ? Q
+type SelectedQuery<Q, Raw, Fields, Hidden extends PropertyKey> = [keyof Fields] extends [never] ? Q
   : QueryWithResult<Q,
       FindResult<Q, Project<QueryItem<QueryResult<Q>>, Exclude<keyof Raw, keyof Fields> | Hidden>>,
       Mode<Q>, LeanShape<Q>, Fields, QueryParts<Q>['op'], State<Q>['mapped'],
@@ -639,27 +659,51 @@ export interface PaginateQueryHelpers<
     _?: null,
   ): Q;
 
-  // MongoDB includes _id by default. Once the caller supplies Fields,
-  // TypeScript cannot infer a second type argument for the literal selection.
-  // Recognize arrays of known fields before handling arrays that may contain
-  // '-_id' at any position.
+  // MongoDB returns _id unless the selection excludes it, and __v unless an
+  // inclusive selection leaves it out. The overloads are tried in order, so
+  // each one may assume that the ones before it did not match. An argument
+  // typed `any` matches the first: an array of plain fields, which keeps _id.
   select<Fields extends SelectFields<TRawDocType>, Q extends AnyQuery = Extract<this, AnyQuery>>(
     this: Q,
     selection: SelectArgument<TRawDocType> & readonly (keyof TRawDocType | '_id' | '__v')[],
     _?: null,
-  ): SelectedQuery<Q, TRawDocType, Fields>;
+  ): SelectedQuery<Q, TRawDocType, Fields, Unlisted<Fields>>;
 
   select<Fields extends SelectFields<TRawDocType>, Q extends AnyQuery = Extract<this, AnyQuery>>(
     this: Q,
-    selection: SelectArgument<TRawDocType> & MayExcludeId,
+    selection: SelectArgument<TRawDocType> & Excludes<'_id'> & Excludes<'__v'>,
+    _?: null,
+  ): SelectedQuery<Q, TRawDocType, Fields, '_id' | '__v'>;
+
+  select<Fields extends SelectFields<TRawDocType>, Q extends AnyQuery = Extract<this, AnyQuery>>(
+    this: Q,
+    selection: SelectArgument<TRawDocType> & ExclusiveWithoutId,
     _?: null,
   ): SelectedQuery<Q, TRawDocType, Fields, '_id'>;
+
+  select<Fields extends SelectFields<TRawDocType>, Q extends AnyQuery = Extract<this, AnyQuery>>(
+    this: Q,
+    selection: SelectArgument<TRawDocType> & Excludes<'_id'>,
+    _?: null,
+  ): SelectedQuery<Q, TRawDocType, Fields, '_id' | Unlisted<Fields>>;
+
+  select<Fields extends SelectFields<TRawDocType>, Q extends AnyQuery = Extract<this, AnyQuery>>(
+    this: Q,
+    selection: SelectArgument<TRawDocType> & Excludes<'__v'>,
+    _?: null,
+  ): SelectedQuery<Q, TRawDocType, Fields, '__v'>;
+
+  select<Fields extends SelectFields<TRawDocType>, Q extends AnyQuery = Extract<this, AnyQuery>>(
+    this: Q,
+    selection: SelectArgument<TRawDocType> & Exclusive,
+    _?: null,
+  ): SelectedQuery<Q, TRawDocType, Fields, never>;
 
   select<Fields extends SelectFields<TRawDocType> = {}, Q extends AnyQuery = Extract<this, AnyQuery>>(
     this: Q,
     selection: SelectArgument<TRawDocType>,
     _?: null,
-  ): SelectedQuery<Q, TRawDocType, Fields>;
+  ): SelectedQuery<Q, TRawDocType, Fields, Unlisted<Fields>>;
 
   // An untyped populate only needs to update previously typed paths.
   populate<Q extends AnyQuery, const P extends PaginatePopulate>(
