@@ -19,6 +19,7 @@ type CodeOnly = Pick<Order, 'code'>;
 declare const Orders: PaginateModel<Order, {}, { format(): string }>;
 interface Note { code: string; text?: string }
 declare const Notes: PaginateModel<Note>;
+declare const Invoices: PaginateModel<{ _id: string; code: string; memo?: string }>;
 
 // Consumer declarations must be able to name the state carried by the query.
 export const ordersQuery = Orders.find();
@@ -98,10 +99,22 @@ async function projection() {
   // @ts-expect-error Excluding _id first does not make the selection exclusive.
   idFirst[0]?.__v;
 
-  const withoutText = (await Notes.find().select<Omit<Note, 'text'>>({ text: 0 }).lean())[0];
+  const notes = Notes.find().select<Omit<Note, 'text'>>({ text: 0 });
+  const withoutText = (await notes.lean())[0];
   withoutText?.code.toUpperCase();
+  withoutText?._id.toHexString();
   // @ts-expect-error Leaving out an optional field is still a selection.
   withoutText?.text;
+  const notePage = await notes.lean().paginate();
+  notePage.docs[0]?._id.toHexString();
+  // @ts-expect-error Rebuilding the page does not restore the optional field.
+  notePage.docs[0]?.text;
+  const restoredNote = (await notes.lean().paginate({ select: 'text' })).docs[0];
+  restoredNote?.text?.toUpperCase();
+  const invoice = (await Invoices.find().select<{ code: string }>('code').lean())[0];
+  invoice?._id.toUpperCase();
+  // @ts-expect-error The schema supplies a string identifier.
+  invoice?._id.toHexString();
 
   const cleared = await selected.paginate({ populate: [], lean: false });
   cleared.docs[0]?.save();

@@ -184,30 +184,27 @@ type DocumentResult<Op, Result> = Op extends 'find' | 'findOne'
     ? Result extends ModifyResult<infer Doc> ? Doc : NonNullable<Result>
     : never;
 
-// Match the model's own queries before inspecting individual keys. This
-// also resolves inside generic repositories where T is still unknown.
 type ModelRaw<Raw, Hydrated> = QueryParts<
   ReturnType<Model<Raw, {}, {}, {}, Hydrated>['estimatedDocumentCount']>
 >['raw'];
 
-type OwnRaw<Q, Raw, Hydrated, Shape = QueryParts<Q>['raw']> =
-  Same<Shape> extends Same<ModelRaw<Raw, Hydrated>> | Same<Raw> ? true : false;
+// Structural equality alone also accepts a selection missing an optional
+// field. Compare both the type and its keys in one step so that the check
+// still resolves inside generic repositories.
+type OwnRaw<Q, Raw, Hydrated, Shape = QueryParts<Q>['raw'], Own = ModelRaw<Raw, Hydrated>> =
+  Same<[Shape, keyof Shape]> extends Same<[Own, keyof Own]> | Same<[Raw, keyof Raw]> ? true : false;
 
 // A query read from emitted declarations carries the raw type of the Mongoose
 // version that produced them. Recent versions add `_id` and `__v` to the
 // model's raw type and no longer to the lean result, so a raw type written by
-// an older version would lose both. Give the model's own document, and one
-// with populated paths, the keys that the installed version adds to its model.
-// Apply the query's projection afterwards, including typed selections.
-// `Same` alone also accepts a selection that only leaves out optional fields,
-// so compare the keys with it. Check for populated paths before the last
-// comparison of keys, which stays unresolved in generic code.
+// an older version would lose both. For selections and populated paths,
+// supply only missing metadata from the installed model. Restoring the
+// entire model here would also restore excluded fields and replace refs.
+// The query's projection still runs after the native lean mapping.
 type LeanRaw<Q, Raw, Hydrated, Shape = QueryParts<Q>['raw'], Own = ModelRaw<Raw, Hydrated>> =
-  Same<Shape> extends Same<Own> ? Shape
-  : Same<[Shape, keyof Shape]> extends Same<[Raw, keyof Raw]> ? Own
-  : [keyof State<Q>['pathFlags']] extends [never] ? Shape
-  : [keyof Raw] extends [keyof Shape] ? WithKeys<Shape, Own, Exclude<keyof Own, keyof Shape>> : Shape;
-type WithKeys<Shape, Own, Missing> = [Missing] extends [never] ? Shape : Shape & Pick<Own, Missing & keyof Own>;
+  OwnRaw<Q, Raw, Hydrated, Shape> extends true ? Own
+  : WithKeys<Shape, Own, Exclude<Extract<'_id' | '__v', keyof Own>, keyof Shape>>;
+type WithKeys<Shape, Own, Missing extends keyof Own> = [Missing] extends [never] ? Shape : Shape & Pick<Own, Missing>;
 
 type NativeMode<Q, Op = QueryParts<Q>['op'], Doc = QueryParts<Q>['doc'], Result = QueryResult<Q>> =
   Op extends QueryOpThatReturnsDocument
@@ -478,16 +475,16 @@ type Row<Raw, Hydrated, Lean, Shape = never> = Lean extends true
   ? [Shape] extends [never] ? LeanPaginateDocument<Raw> : Shape & LeanId<Shape>
   : Hydrated;
 
-// Keep the native version key when inheriting lean. Mapping the entire
+// Keep the native version key on lean pages. Mapping the entire
 // generic document via GetLeanResultType loses scalar fields in 8.7–8.8.
 type QueryShape<Q, Raw, Hydrated, Native = GetLeanResultType<LeanRaw<Q, Raw, Hydrated>, unknown, 'find'>> =
   [LeanShape<Q>] extends [never]
-    ? Mode<Q> extends true ? LeanPaginateDocument<Raw> & Pick<Native, Extract<'__v', keyof Native>> : never
+    ? LeanPaginateDocument<Raw> & Pick<Native, Extract<'__v', keyof Native>>
     : LeanShape<Q>;
 
 type PopulatedRow<Q, Raw, Hydrated, Lean, P, Paths = QueryPopulatedPaths<Q, Raw, Hydrated>> =
   Lean extends unknown
-    ? PopulateDoc<Row<Raw, Hydrated, Lean, LeanShape<Q>>, ActivePaths<Paths, P, Lean, State<Q>['pathFlags']>>
+    ? PopulateDoc<Row<Raw, Hydrated, Lean, QueryShape<Q, Raw, Hydrated>>, ActivePaths<Paths, P, Lean, State<Q>['pathFlags']>>
     : never;
 
 // The paginated documents come from the model. Only projection, population,

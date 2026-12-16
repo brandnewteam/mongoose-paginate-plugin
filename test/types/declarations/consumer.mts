@@ -98,6 +98,7 @@ async function check(lean: boolean) {
   type Metadata = Pick<typeof local, Extract<keyof typeof local, '_id' | '__v'>>;
   raw satisfies Metadata;
   (await library.populated.lean())[0] satisfies Metadata;
+  (await library.populated.lean().paginate()).docs[0] satisfies Metadata;
   // @ts-expect-error A lean result has no document methods.
   raw.format();
   (await library.populated.lean())[0]._id.toHexString();
@@ -143,11 +144,31 @@ async function check(lean: boolean) {
   // @ts-expect-error The selection excluded total.
   withoutTotal.total;
   (await library.withoutTotal.paginate()).docs[0].__v.toFixed();
+  const leanOrder = (await library.withoutTotal.lean())[0];
+  leanOrder satisfies Metadata;
+  // @ts-expect-error Restoring metadata must not restore the excluded field.
+  leanOrder.total;
+  const leanOrderPage = (await library.withoutTotal.lean().paginate()).docs[0];
+  leanOrderPage satisfies Metadata;
+  (await library.withoutTotal.paginate({ lean: true })).docs[0] satisfies Metadata;
+  // @ts-expect-error The page inherits the exclusion.
+  leanOrderPage.total;
   const withoutNote = (await library.withoutNote.lean())[0];
   withoutNote.code.toUpperCase();
+  withoutNote satisfies Metadata;
   // @ts-expect-error The selection excluded the optional note.
   withoutNote.note;
+  const parcelPage = (await library.withoutNote.lean().paginate()).docs[0];
+  parcelPage satisfies Metadata;
+  // @ts-expect-error An optional field is still absent from the page.
+  parcelPage.note;
+  // @ts-expect-error Hydrating the page cannot undo the exclusion.
+  (await library.withoutNote.paginate()).docs[0].note;
   (await library.listed)[0]._id.toHexString();
+  const listed = (await library.listed.lean())[0];
+  listed._id.toHexString();
+  // @ts-expect-error Inclusive projections still omit the version key.
+  listed.__v;
   (await library.listed.lean().paginate()).docs[0]._id.toHexString();
 
   const custom = await library.query.paginate<{ items: typeof rows }>({ customLabels: { docs: 'items' } });

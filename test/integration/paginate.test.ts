@@ -548,6 +548,21 @@ describe('integration: Model.paginate and Query.prototype.paginate against Mongo
     }
   });
 
+  it('keeps metadata when a lean query excludes only an optional field', async () => {
+    interface Note { code: string; text?: string }
+    const schema = new Schema<Note>({ code: String, text: String });
+    schema.plugin(paginate);
+    const Notes = connection.model<Note, PaginateModel<Note>>('Note', schema);
+    const original = await Notes.create({ code: 'X', text: 'private' });
+    const query = Notes.find().select<Omit<Note, 'text'>>({ text: 0 }).lean();
+    const page = await query.paginate();
+    const direct = await query;
+    for (const note of [direct[0], page.docs[0]]) {
+      expect(note).toMatchObject({ code: 'X', _id: original._id, __v: 0 });
+      expect(note).not.toHaveProperty('text');
+    }
+  });
+
   it('merges lean independently of projection and population', async () => {
     const projected = await Book.find({}, { title: 1, _id: 0 }).paginate({ lean: true });
     expect(projected.docs[0]).toEqual({ title: expect.any(String) });
